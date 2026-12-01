@@ -9,6 +9,7 @@
 
 import {
   onValue,
+  push as pushRef,
   ref,
   runTransaction,
   update,
@@ -25,6 +26,8 @@ import {
   stateFromSnapshot,
 } from './sync-diff.js';
 import { normalize } from './store.js';
+import { buildNotifications } from './notify.js';
+import { todayKey } from './date.js';
 
 /**
  * Subscribes to the whole portal plus this account's personal preferences.
@@ -113,10 +116,29 @@ export async function pushChanges(prev, next, actorId) {
     if (Object.keys(rest).length > 0) {
       await update(ref(db, ROOT), rest);
     }
+    await queueNotifications(db, prev, next, actorId);
     return { ok: true, wrote: Object.keys(updates).length };
   } catch (error) {
     console.error('Sync write failed', error);
     return { ok: false, reason: error?.message || 'write failed' };
+  }
+}
+
+/**
+ * Drops one item per affected person into the push queue. A server function
+ * picks each one up, sends it to that person's devices and deletes it. A
+ * failure here must never undo or hide the change that was just saved.
+ */
+async function queueNotifications(db, prev, next, actorId) {
+  try {
+    const messages = buildNotifications(prev, next, actorId, todayKey());
+    await Promise.all(
+      messages.map((m) =>
+        set(pushRef(ref(db, `${ROOT}/push/queue`)), { ...m, at: serverTimestamp() })
+      )
+    );
+  } catch (error) {
+    console.error('Could not queue notifications', error);
   }
 }
 

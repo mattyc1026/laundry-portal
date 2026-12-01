@@ -103,9 +103,16 @@ export function towelGroupsFor(state, weekStartKey) {
     .map((g) => g.id);
 }
 
-/** What the weekly rotation alone says, ignoring any admin override. */
+/**
+ * What the weekly rotation alone says, ignoring any admin override. Towels
+ * only come on automatically on a group's own recurring day. A group that
+ * books some other date starts with towels off, even in a week where it is
+ * on towel duty; the toggle can still be switched on by hand.
+ */
 export function autoTowels(state, dateKey, groupId) {
   if (!state.settings.towelRotation) return false;
+  const dow = new Date(`${dateKey}T12:00:00`).getDay();
+  if (state.rotation[dow] !== groupId) return false;
   const weekStartKey = toKey(startOfWeek(new Date(`${dateKey}T12:00:00`)));
   return towelGroupsFor(state, weekStartKey).includes(groupId);
 }

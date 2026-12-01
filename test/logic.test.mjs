@@ -20,7 +20,9 @@ import {
 import {
   book,
   createGroup,
+  createUser,
   defaultState,
+  deleteUser,
   dismantleGroup,
   normalize,
   removeBooking,
@@ -657,3 +659,114 @@ function dayForTest(state, groupId) {
   const i = state.rotation.findIndex((g) => g === groupId);
   return i >= 0 ? i : null;
 }
+
+/* ---- Admin: users ---------------------------------------------------------
+   Adding a person directly with a username and PIN already set, and
+   removing anyone except the admin's own account.
+   ========================================================================= */
+
+test('the admin can add a new user with a username and PIN in one step', () => {
+  const state = defaultState();
+  const out = createUser(
+    state,
+    { id: 'gracec', firstName: 'Grace', lastName: 'Cunning', pin: '2468' },
+    'matthewc'
+  );
+  assert.equal(out.result.ok, true);
+  const user = out.state.users.find((u) => u.id === 'gracec');
+  assert.ok(user);
+  assert.equal(user.pin, '2468');
+  assert.equal(groupForUser(out.state, 'gracec'), null, 'starts in no group');
+});
+
+test('only the admin can add a new user', () => {
+  const out = createUser(
+    defaultState(),
+    { id: 'gracec', firstName: 'Grace', pin: '2468' },
+    'malakail'
+  );
+  assert.equal(out.result.ok, false);
+});
+
+test('a new user needs a valid username, a first name, and a 4 digit PIN', () => {
+  const state = defaultState();
+  assert.equal(
+    createUser(state, { id: 'g', firstName: 'Grace', pin: '2468' }, 'matthewc').result.ok,
+    false,
+    'username too short'
+  );
+  assert.equal(
+    createUser(state, { id: 'gracec', firstName: '', pin: '2468' }, 'matthewc').result.ok,
+    false,
+    'first name required'
+  );
+  assert.equal(
+    createUser(state, { id: 'gracec', firstName: 'Grace', pin: '12' }, 'matthewc').result.ok,
+    false,
+    'PIN must be 4 digits'
+  );
+  assert.equal(
+    createUser(state, { id: 'matthewc', firstName: 'Grace', pin: '2468' }, 'matthewc').result.ok,
+    false,
+    'username already taken'
+  );
+});
+
+test('the admin can delete a user, which also removes them from their group', () => {
+  const state = defaultState();
+  assert.equal(groupForUser(state, 'malakail').id, 'malakai');
+
+  const out = deleteUser(state, 'malakail', 'matthewc');
+  assert.equal(out.result.ok, true);
+  assert.ok(!out.state.users.some((u) => u.id === 'malakail'));
+  assert.equal(findGroup(out.state, 'malakai').members.length, 0);
+});
+
+test('deleting a user does not touch bookings already on the calendar', () => {
+  let state = defaultState();
+  const monday = future(1);
+  state = book(state, { key: monday, groupId: 'malakai', start: AM9, end: PM12, actorId: 'malakail' }).state;
+
+  const out = deleteUser(state, 'malakail', 'matthewc');
+  assert.equal(out.result.ok, true);
+  const day = resolveDay(out.state, monday);
+  assert.equal(day.bookings.length, 1);
+  assert.equal(day.bookings[0].groupId, 'malakai', 'the booking itself is untouched, it just has one fewer member behind it');
+});
+
+test('the admin account cannot be deleted', () => {
+  const out = deleteUser(defaultState(), 'matthewc', 'matthewc');
+  assert.equal(out.result.ok, false);
+});
+
+test('only the admin can delete a user', () => {
+  const out = deleteUser(defaultState(), 'malakail', 'miker');
+  assert.equal(out.result.ok, false);
+});
+
+test('deleting a user who does not exist fails cleanly', () => {
+  const out = deleteUser(defaultState(), 'nobody', 'matthewc');
+  assert.equal(out.result.ok, false);
+});
+
+/* ---- Towels only come on by themselves on a group's own recurring day ---- */
+
+test('a group on towel duty gets towels on its recurring day but not on any other date it books', () => {
+  let state = setGroupTowels(defaultState(), 'malakai', 'weekly', 'matthewc').state;
+  const sunday = future(0); // malakai's recurring day
+  const monday = future(1); // not malakai's day
+  assert.equal(resolveDay(state, sunday).bookings[0].towels, true);
+
+  state = book(state, { key: monday, groupId: 'malakai', start: AM9, end: PM12, actorId: 'malakail' }).state;
+  const booked = resolveDay(state, monday).bookings.find((b) => b.groupId === 'malakai');
+  assert.equal(booked.towels, false, 'towels stay off on a non-default date, even in a towel week');
+});
+
+test('the admin can still switch towels on by hand for a non-default date', () => {
+  let state = setGroupTowels(defaultState(), 'malakai', 'weekly', 'matthewc').state;
+  const monday = future(1);
+  state = book(state, { key: monday, groupId: 'malakai', start: AM9, end: PM12, actorId: 'malakail' }).state;
+  state = setTowels(state, monday, 'malakai', true, 'matthewc').state;
+  const booked = resolveDay(state, monday).bookings.find((b) => b.groupId === 'malakai');
+  assert.equal(booked.towels, true);
+});

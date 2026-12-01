@@ -35,13 +35,28 @@ const config = {
   appId: import.meta.env?.VITE_FB_APP_ID || RECOVERED.appId,
 };
 
+let app = null;
 let db = null;
+
+/** The one Firebase app, shared by the database and by messaging. */
+export function firebaseApp() {
+  if (app) return app;
+  try {
+    app = initializeApp(config);
+    return app;
+  } catch (error) {
+    console.error('Firebase failed to initialise. Running local only.', error);
+    return null;
+  }
+}
 
 /** Lazily initialised so a misconfigured project cannot stop the app booting. */
 export function database() {
   if (db) return db;
+  const instance = firebaseApp();
+  if (!instance) return null;
   try {
-    db = getDatabase(initializeApp(config));
+    db = getDatabase(instance);
     return db;
   } catch (error) {
     console.error('Firebase failed to initialise. Running local only.', error);

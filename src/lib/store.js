@@ -724,6 +724,60 @@ export function recordSignIn(state, userId) {
   return logged(state, userId, 'signin', 'Signed in');
 }
 
+/**
+ * Admin-only: adds a brand new person with a username and PIN in one step,
+ * for someone who isn't going to register themselves. They start with no
+ * group, so they don't appear on the calendar until added to one.
+ */
+export function createUser(state, { id, firstName, lastName, pin }, actorId) {
+  if (!isAdminId(actorId)) return fail(state, 'Only the admin can add a user.');
+  const username = (id || '').trim().toLowerCase();
+  if (!/^[a-z0-9]{3,20}$/.test(username)) {
+    return fail(state, 'Usernames are 3 to 20 letters or numbers.');
+  }
+  if (!firstName.trim()) return fail(state, 'Enter a first name.');
+  if (!/^\d{4}$/.test(pin)) return fail(state, 'The PIN needs to be 4 digits.');
+  if (state.users.some((u) => u.id === username)) {
+    return fail(state, 'That username is already taken.');
+  }
+
+  const record = {
+    id: username,
+    firstName: firstName.trim(),
+    lastName: (lastName || '').trim(),
+    pin,
+    createdAt: new Date().toISOString(),
+  };
+  const name = [record.firstName, record.lastName].filter(Boolean).join(' ');
+  const next = logged(
+    { ...state, users: [...state.users, record] },
+    actorId,
+    'user-create',
+    `Added ${name} (@${username})`
+  );
+  return ok(next, `${record.firstName} added.`);
+}
+
+/**
+ * Admin-only: permanently removes a person's account and takes them out of
+ * whatever group they were in. The admin's own account can't be removed
+ * this way. Bookings and history already on the calendar are unaffected,
+ * since neither is stored against a person directly.
+ */
+export function deleteUser(state, userId, actorId) {
+  if (!isAdminId(actorId)) return fail(state, 'Only the admin can delete a user.');
+  if (userId === ADMIN_USER) return fail(state, 'The admin account cannot be deleted.');
+  const user = state.users.find((u) => u.id === userId);
+  if (!user) return fail(state, 'That user does not exist.');
+
+  const name = userLabel(state, userId);
+  const users = state.users.filter((u) => u.id !== userId);
+  const groups = state.groups.map((g) => ({ ...g, members: g.members.filter((m) => m !== userId) }));
+
+  const next = logged({ ...state, users, groups }, actorId, 'user-delete', `Deleted ${name} (@${userId})`);
+  return ok(next, `${name} deleted.`);
+}
+
 /* ---- Settings ------------------------------------------------------------ */
 
 export function updateSettings(state, patch) {

@@ -18,6 +18,7 @@ import {
   subscribePortal,
   trackPresence,
 } from './lib/sync.js';
+import { listenForeground, syncPushToken } from './lib/push.js';
 import { groupForUser, nextTowelDay } from './lib/schedule.js';
 import { todayKey } from './lib/date.js';
 import {
@@ -170,6 +171,20 @@ export default function App() {
   );
 
   const isAdmin = viewer?.id === ADMIN_USER;
+
+  /* Notifications: keep this device's token current, and show incoming
+     messages as a toast while the app is open (the system only shows them
+     when it is closed). */
+  const pushToastRef = useRef(push);
+  pushToastRef.current = push;
+  const viewerId = viewer?.id || null;
+  useEffect(() => {
+    if (!viewerId) return undefined;
+    syncPushToken(viewerId);
+    return listenForeground((data) => {
+      if (data.body) pushToastRef.current(data.body, 'info');
+    });
+  }, [viewerId]);
 
   useEffect(() => {
     if (view === 'admin' && !isAdmin) setView('calendar');

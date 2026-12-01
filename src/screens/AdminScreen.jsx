@@ -2,11 +2,15 @@ import { useMemo, useState } from 'react';
 import Segmented from '../ui/Segmented.jsx';
 import Icon from '../ui/Icon.jsx';
 import Avatar from '../ui/Avatar.jsx';
+import PinField from '../ui/PinField.jsx';
 import { formatTimestamp } from '../lib/date.js';
 import { activeGroups, findGroup, groupForUser, TOWEL_MODES } from '../lib/schedule.js';
 import {
+  ADMIN_USER,
   clearLog,
   createGroup,
+  createUser,
+  deleteUser,
   dismantleGroup,
   setGroupDay,
   setGroupTowels,
@@ -48,6 +52,8 @@ const ACTION_LABEL = {
   signin: 'Signed in',
   'pin-reset': 'Reset a PIN',
   'clear-log': 'Cleared history',
+  'user-create': 'Added a user',
+  'user-delete': 'Deleted a user',
   'towels-on': 'Turned towels on',
   'towels-off': 'Turned towels off',
   'group-create': 'Created a group',
@@ -81,10 +87,6 @@ export default function AdminScreen({ state, viewer, dispatch, push }) {
           <div className="stat__label">Registered</div>
         </div>
         <div className="stat">
-          <div className="stat__value">{pending.length}</div>
-          <div className="stat__label">Not signed up</div>
-        </div>
-        <div className="stat">
           <div className="stat__value">{state.log.length}</div>
           <div className="stat__label">Logged actions</div>
         </div>
@@ -93,51 +95,7 @@ export default function AdminScreen({ state, viewer, dispatch, push }) {
       <Segmented options={TABS} value={tab} onChange={setTab} label="Admin sections" />
 
       {tab === 'people' ? (
-        <div style={{ marginTop: 18 }}>
-          <div className="section-head"><h2 className="section-title">Signed up</h2></div>
-          <div className="rows">
-            {registered.map((user) => {
-              const group = groupForUser(state, user.id);
-              return (
-                <div className="row" key={user.id}>
-                  <Avatar name={userLabel(state, user.id)} color={group?.color} size="sm" />
-                  <div className="row__body">
-                    <div className="row__title">{userLabel(state, user.id)}</div>
-                    <div className="row__sub">
-                      @{user.id}
-                      {group ? ` · shows as ${group.label}` : ' · not on the calendar'}
-                    </div>
-                  </div>
-                  {user.createdAt ? (
-                    <span className="bkg__time">{formatTimestamp(user.createdAt)}</span>
-                  ) : (
-                    <span className="bkg__time">seeded</span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          {pending.length > 0 ? (
-            <>
-              <div className="section-head"><h2 className="section-title">Yet to sign up</h2></div>
-              <div className="rows">
-                {pending.map((user) => (
-                  <div className="row" key={user.id}>
-                    <Icon name="user" size={17} />
-                    <div className="row__body">
-                      <div className="row__title">{userLabel(state, user.id)}</div>
-                      <div className="row__sub">@{user.id} · no PIN set yet</div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <p className="field__hint" style={{ marginTop: 8 }}>
-                These usernames are reserved. Each person claims theirs by registering.
-              </p>
-            </>
-          ) : null}
-        </div>
+        <UsersPanel state={state} viewer={viewer} dispatch={dispatch} push={push} registered={registered} pending={pending} />
       ) : null}
 
       {tab === 'groups' ? (
@@ -220,6 +178,194 @@ export default function AdminScreen({ state, viewer, dispatch, push }) {
  * Dismantling a group here never touches any booking already on the
  * calendar, only the recurring day going forward.
  */
+/**
+ * Everyone with a claimed username, plus anyone still reserved but not yet
+ * signed up. The admin can add a person directly, with a username and PIN
+ * already set, or remove anyone except their own account.
+ */
+function UsersPanel({ state, viewer, dispatch, push, registered, pending }) {
+  const [creating, setCreating] = useState(false);
+
+  function run(action) {
+    const r = dispatch((s) => action(s, viewer.id));
+    push(r.message, r.type);
+    haptic(r.ok === false ? 'warning' : 'light');
+    return r;
+  }
+
+  return (
+    <div style={{ marginTop: 18 }}>
+      <div className="section-head">
+        <h2 className="section-title">Signed up</h2>
+        <button
+          type="button"
+          className="btn btn--ghost btn--sm pressable"
+          onClick={() => setCreating((v) => !v)}
+        >
+          <Icon name="plus" size={14} />
+          New user
+        </button>
+      </div>
+
+      {creating ? (
+        <NewUserForm
+          onCancel={() => setCreating(false)}
+          onCreate={(fields) => {
+            const r = run((s, actorId) => createUser(s, fields, actorId));
+            if (r.ok !== false) setCreating(false);
+          }}
+        />
+      ) : null}
+
+      <div className="rows">
+        {registered.map((user) => (
+          <UserRow key={user.id} state={state} user={user} run={run} />
+        ))}
+      </div>
+
+      {pending.length > 0 ? (
+        <>
+          <div className="section-head"><h2 className="section-title">Yet to sign up</h2></div>
+          <div className="rows">
+            {pending.map((user) => (
+              <UserRow key={user.id} state={state} user={user} run={run} />
+            ))}
+          </div>
+          <p className="field__hint" style={{ marginTop: 8 }}>
+            These usernames are reserved. Each person claims theirs by registering.
+          </p>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function NewUserForm({ onCancel, onCreate }) {
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [id, setId] = useState('');
+  const [pin, setPin] = useState('');
+
+  return (
+    <div style={{ marginBottom: 14 }}>
+      <div className="rows">
+        <div className="row">
+          <Icon name="user" size={17} />
+          <span className="row__title row__label">First name</span>
+          <input
+            className="row__field"
+            value={firstName}
+            onChange={(e) => setFirstName(e.target.value)}
+            aria-label="First name"
+          />
+        </div>
+        <div className="row">
+          <Icon name="user" size={17} />
+          <span className="row__title row__label">Last name</span>
+          <input
+            className="row__field"
+            value={lastName}
+            onChange={(e) => setLastName(e.target.value)}
+            placeholder="Optional"
+            aria-label="Last name"
+          />
+        </div>
+        <div className="row">
+          <Icon name="pencil" size={17} />
+          <span className="row__title row__label">Username</span>
+          <input
+            className="row__field"
+            value={id}
+            onChange={(e) => setId(e.target.value)}
+            placeholder="e.g. gracec"
+            aria-label="Username"
+          />
+        </div>
+      </div>
+
+      <div style={{ marginTop: 14 }}>
+        <PinField label="PIN" value={pin} onChange={setPin} autoComplete="new-password" />
+      </div>
+
+      <div className="btn-row" style={{ marginTop: 12 }}>
+        <button
+          type="button"
+          className="btn btn--primary btn--sm pressable"
+          disabled={!firstName.trim() || !id.trim() || pin.length !== 4}
+          onClick={() => onCreate({ id, firstName, lastName, pin })}
+        >
+          Create
+        </button>
+        <button type="button" className="btn btn--ghost btn--sm pressable" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** One row in either user list. The admin's own account has no delete
+    pill; deleting it isn't allowed and would lock them out. */
+function UserRow({ state, user, run }) {
+  const [confirming, setConfirming] = useState(false);
+  const group = groupForUser(state, user.id);
+  const registered = Boolean(user.pin);
+  const isSelf = user.id === ADMIN_USER;
+
+  return (
+    <div className="row">
+      {registered ? (
+        <Avatar name={userLabel(state, user.id)} color={group?.color} size="sm" />
+      ) : (
+        <Icon name="user" size={17} />
+      )}
+      <div className="row__body">
+        <div className="row__title">{userLabel(state, user.id)}</div>
+        <div className="row__sub">
+          @{user.id}
+          {registered
+            ? group ? ` · shows as ${group.label}` : ' · not on the calendar'
+            : ' · no PIN set yet'}
+        </div>
+      </div>
+      {registered ? (
+        <span className="bkg__time">{user.createdAt ? formatTimestamp(user.createdAt) : 'seeded'}</span>
+      ) : null}
+
+      {isSelf ? null : confirming ? (
+        <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+          <button
+            type="button"
+            className="btn btn--danger btn--sm btn--pill pressable"
+            onClick={() => {
+              run((s, actorId) => deleteUser(s, user.id, actorId));
+              setConfirming(false);
+            }}
+          >
+            Confirm
+          </button>
+          <button
+            type="button"
+            className="btn btn--ghost btn--sm btn--pill pressable"
+            onClick={() => setConfirming(false)}
+          >
+            Cancel
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="btn btn--danger btn--sm btn--pill pressable"
+          aria-label={`Delete ${userLabel(state, user.id)}`}
+          onClick={() => setConfirming(true)}
+        >
+          Delete
+        </button>
+      )}
+    </div>
+  );
+}
+
 function GroupsPanel({ state, viewer, dispatch, push }) {
   const groups = useMemo(() => activeGroups(state), [state]);
   const unassigned = useMemo(
@@ -236,7 +382,7 @@ function GroupsPanel({ state, viewer, dispatch, push }) {
   }
 
   return (
-    <div style={{ marginTop: 18 }}>
+    <div className="groups-panel" style={{ marginTop: 18 }}>
       <div className="section-head">
         <h2 className="section-title">Groups</h2>
         <button
@@ -294,48 +440,51 @@ function NewGroupForm({ state, unassigned, onCancel, onCreate }) {
   const [members, setMembers] = useState([]);
 
   return (
-    <div className="card card--pad" style={{ marginBottom: 14 }}>
-      <div className="field">
-        <label className="field__label" htmlFor="new-group-name">Group name</label>
-        <input
-          id="new-group-name"
-          className="input"
-          value={label}
-          onChange={(e) => setLabel(e.target.value)}
-          placeholder="e.g. Scott + Starla + Michael"
-        />
+    <div style={{ marginBottom: 14 }}>
+      <div className="rows">
+        <div className="row">
+          <Icon name="pencil" size={17} />
+          <span className="row__title row__label">Name</span>
+          <input
+            className="row__field"
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            placeholder="e.g. Scott + Starla + Michael"
+            aria-label="Group name"
+          />
+        </div>
+        <div className="row">
+          <Icon name="square" size={17} />
+          <span className="row__title row__label">Color</span>
+          <ColorSwatches value={color} onChange={setColor} />
+        </div>
       </div>
 
-      <div className="field">
-        <span className="field__label">Color</span>
-        <ColorSwatches value={color} onChange={setColor} />
+      <div className="section-head" style={{ marginTop: 14 }}>
+        <h3 className="section-title">Members</h3>
       </div>
+      {unassigned.length === 0 ? (
+        <p className="field__hint">Everyone is already in a group.</p>
+      ) : (
+        <div className="rows">
+          {unassigned.map((u) => (
+            <label className="check-row row" key={u.id}>
+              <input
+                type="checkbox"
+                checked={members.includes(u.id)}
+                onChange={(e) =>
+                  setMembers((prev) =>
+                    e.target.checked ? [...prev, u.id] : prev.filter((m) => m !== u.id)
+                  )
+                }
+              />
+              {userLabel(state, u.id)}
+            </label>
+          ))}
+        </div>
+      )}
 
-      <div className="field">
-        <span className="field__label">Members</span>
-        {unassigned.length === 0 ? (
-          <p className="field__hint">Everyone is already in a group.</p>
-        ) : (
-          <div className="rows">
-            {unassigned.map((u) => (
-              <label className="check-row" key={u.id}>
-                <input
-                  type="checkbox"
-                  checked={members.includes(u.id)}
-                  onChange={(e) =>
-                    setMembers((prev) =>
-                      e.target.checked ? [...prev, u.id] : prev.filter((m) => m !== u.id)
-                    )
-                  }
-                />
-                {userLabel(state, u.id)}
-              </label>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <div className="btn-row">
+      <div className="btn-row" style={{ marginTop: 12 }}>
         <button
           type="button"
           className="btn btn--primary btn--sm pressable"
@@ -354,30 +503,27 @@ function NewGroupForm({ state, unassigned, onCancel, onCreate }) {
 
 function ColorSwatches({ value, onChange }) {
   return (
-    <div className="chip-row" role="group" aria-label="Color">
+    <div className="row__swatches" role="group" aria-label="Color">
       {COLOR_SWATCHES.map((c) => (
         <button
           key={c}
           type="button"
-          className="iconbtn pressable"
+          className="swatch pressable"
           aria-label={c}
           aria-pressed={value === c}
           onClick={() => onChange(c)}
           style={{
             background: c,
-            borderRadius: '50%',
-            width: 28,
-            height: 28,
             border: value === c ? '2px solid var(--text)' : '2px solid transparent',
           }}
         />
       ))}
       <input
         type="color"
+        className="swatch swatch--custom"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         aria-label="Custom color"
-        style={{ width: 28, height: 28, padding: 0, border: 'none', background: 'none' }}
       />
     </div>
   );
@@ -399,88 +545,96 @@ function GroupCard({ state, group, unassigned, run }) {
   }
 
   return (
-    <div className="card card--pad" style={{ marginBottom: 14 }}>
-      <div className="field">
-        <label className="field__label" htmlFor={`label-${group.id}`}>Name</label>
-        <input
-          id={`label-${group.id}`}
-          className="input"
-          value={label}
-          onChange={(e) => setLabel(e.target.value)}
-          onBlur={saveLabelIfChanged}
-        />
-      </div>
-
-      <div className="field">
-        <span className="field__label">Color</span>
-        <ColorSwatches
-          value={group.color}
-          onChange={(color) => run((s, actorId) => updateGroup(s, group.id, { color }, actorId))}
-        />
-      </div>
-
-      <div className="field">
-        <label className="field__label" htmlFor={`day-${group.id}`}>Recurring day</label>
-        <select
-          id={`day-${group.id}`}
-          className="select"
-          value={day === null ? '' : String(day)}
-          onChange={(e) => {
-            const v = e.target.value;
-            run((s, actorId) => setGroupDay(s, group.id, v === '' ? null : Number(v), actorId));
-          }}
-        >
-          <option value="">None</option>
-          {DOW_LABELS.map((d, i) => (
-            <option key={d} value={i}>{d}</option>
-          ))}
-        </select>
-      </div>
-
-      <div className="field">
-        <label className="field__label" htmlFor={`towels-${group.id}`}>Towel duty</label>
-        <select
-          id={`towels-${group.id}`}
-          className="select"
-          value={group.towels}
-          onChange={(e) =>
-            run((s, actorId) => setGroupTowels(s, group.id, e.target.value, actorId))
-          }
-        >
-          {TOWEL_MODES.map((m) => (
-            <option key={m.value} value={m.value}>{m.label}</option>
-          ))}
-        </select>
-      </div>
-
-      <div className="field">
-        <span className="field__label">Members</span>
-        <div className="rows">
-          {group.members.map((m) => (
-            <div className="row" key={m}>
-              <Avatar name={userLabel(state, m)} color={group.color} size="sm" />
-              <div className="row__body">
-                <div className="row__title">{userLabel(state, m)}</div>
-              </div>
-              <button
-                type="button"
-                className="iconbtn pressable"
-                aria-label={`Remove ${userLabel(state, m)} from ${group.label}`}
-                onClick={() => run((s, actorId) => setUserGroup(s, m, null, actorId))}
-              >
-                <Icon name="x" size={16} />
-              </button>
-            </div>
-          ))}
+    <div style={{ marginBottom: 14 }}>
+      <div className="rows">
+        <div className="row">
+          <Icon name="pencil" size={17} />
+          <span className="row__title row__label">Name</span>
+          <input
+            className="row__field"
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            onBlur={saveLabelIfChanged}
+            aria-label="Group name"
+          />
         </div>
 
+        <div className="row">
+          <Icon name="square" size={17} />
+          <span className="row__title row__label">Color</span>
+          <ColorSwatches
+            value={group.color}
+            onChange={(color) => run((s, actorId) => updateGroup(s, group.id, { color }, actorId))}
+          />
+        </div>
+
+        <div className="row">
+          <Icon name="calendar" size={17} />
+          <span className="row__title row__label">Recurring day</span>
+          <select
+            className="row__field"
+            value={day === null ? '' : String(day)}
+            onChange={(e) => {
+              const v = e.target.value;
+              run((s, actorId) => setGroupDay(s, group.id, v === '' ? null : Number(v), actorId));
+            }}
+            aria-label="Recurring day"
+          >
+            <option value="">None</option>
+            {DOW_LABELS.map((d, i) => (
+              <option key={d} value={i}>{d}</option>
+            ))}
+          </select>
+        </div>
+
+        <div className="row">
+          <Icon name="towel" size={17} />
+          <span className="row__title row__label">Towel duty</span>
+          <select
+            className="row__field"
+            value={group.towels}
+            onChange={(e) =>
+              run((s, actorId) => setGroupTowels(s, group.id, e.target.value, actorId))
+            }
+            aria-label="Towel duty"
+          >
+            {TOWEL_MODES.map((m) => (
+              <option key={m.value} value={m.value}>{m.label}</option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <div className="section-head" style={{ marginTop: 14 }}>
+        <h3 className="section-title">Members</h3>
+      </div>
+      <div className="rows">
+        {group.members.map((m) => (
+          <div className="row" key={m}>
+            <Avatar name={userLabel(state, m)} color={group.color} size="sm" />
+            <div className="row__body">
+              <div className="row__title">{userLabel(state, m)}</div>
+            </div>
+            <button
+              type="button"
+              className="iconbtn pressable"
+              aria-label={`Remove ${userLabel(state, m)} from ${group.label}`}
+              onClick={() => run((s, actorId) => setUserGroup(s, m, null, actorId))}
+            >
+              <Icon name="x" size={16} />
+            </button>
+          </div>
+        ))}
+
         {unassigned.length > 0 ? (
-          <div className="btn-row" style={{ marginTop: 8 }}>
+          <div className="row">
+            <Icon name="plus" size={17} />
             <select
-              className="select"
+              className="row__field"
               value={addingMember}
               onChange={(e) => setAddingMember(e.target.value)}
               aria-label={`Add someone to ${group.label}`}
+              style={{ textAlign: 'left' }}
             >
               <option value="">Add someone…</option>
               {unassigned.map((u) => (
@@ -502,7 +656,7 @@ function GroupCard({ state, group, unassigned, run }) {
         ) : null}
       </div>
 
-      <div className="btn-row" style={{ marginTop: 4 }}>
+      <div className="btn-row" style={{ marginTop: 12 }}>
         {confirmDismantle ? (
           <>
             <button

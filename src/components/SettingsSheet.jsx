@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Sheet from '../ui/Sheet.jsx';
 import Segmented from '../ui/Segmented.jsx';
 import Switch from '../ui/Switch.jsx';
@@ -8,6 +8,7 @@ import { THEME_CATEGORIES, THEMES, previewOf, themesIn } from '../lib/themes.js'
 import { ADMIN_USER, resetPin, updateSettings, userLabel } from '../lib/store.js';
 import { groupForUser } from '../lib/schedule.js';
 import { haptic } from '../lib/haptics.js';
+import { disablePush, enablePush, pushStatus, pushSupported } from '../lib/push.js';
 
 const SCALES = [
   { value: 0.9, label: 'S' },
@@ -51,6 +52,67 @@ function ThemeCard({ id, label, selected, onPick }) {
         {selected ? ' · Active' : ''}
       </span>
     </button>
+  );
+}
+
+/** Per-device switch for push notifications. Hidden where they cannot work. */
+function NotificationsRow({ viewer, push }) {
+  const [supported, setSupported] = useState(false);
+  const [status, setStatus] = useState(() => pushStatus(viewer.id));
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    pushSupported().then((ok) => {
+      if (live) setSupported(ok);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  if (!supported) return null;
+
+  async function toggle(on) {
+    setBusy(true);
+    if (on) {
+      const r = await enablePush(viewer.id);
+      if (!r.ok) {
+        push(
+          r.reason === 'denied'
+            ? 'Notifications are blocked for this app.'
+            : 'Notifications could not be turned on.',
+          'error'
+        );
+        haptic('error');
+      }
+    } else {
+      await disablePush(viewer.id);
+    }
+    setStatus(pushStatus(viewer.id));
+    setBusy(false);
+  }
+
+  return (
+    <div className="rows" style={{ marginBottom: 16 }}>
+      <div className="row">
+        <Icon name="inbox" size={17} />
+        <div className="row__body">
+          <div className="row__title">Notifications</div>
+          <div className="row__sub">
+            {status.permission === 'denied'
+              ? 'Blocked in your device settings'
+              : 'Time changes, towel reminders and admin changes'}
+          </div>
+        </div>
+        <Switch
+          checked={status.enabled}
+          label="Notifications"
+          disabled={busy || status.permission === 'denied'}
+          onChange={toggle}
+        />
+      </div>
+    </div>
   );
 }
 
@@ -195,7 +257,9 @@ export default function SettingsSheet({ state, viewer, dispatch, push, onClose }
       ) : null}
 
       {tab === 'account' ? (
-        <form className="sheet__stack" style={{ marginTop: 16 }} onSubmit={changePin}>
+        <div style={{ marginTop: 16 }}>
+        <NotificationsRow viewer={viewer} push={push} />
+        <form className="sheet__stack" onSubmit={changePin}>
           <PinField label="New PIN" value={pin} onChange={setPin} autoComplete="new-password" />
           <PinField label="Confirm new PIN" value={pin2} onChange={setPin2} autoComplete="new-password" />
           <button
@@ -207,6 +271,7 @@ export default function SettingsSheet({ state, viewer, dispatch, push, onClose }
             Update my PIN
           </button>
         </form>
+        </div>
       ) : null}
     </Sheet>
   );
