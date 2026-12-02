@@ -70,6 +70,16 @@ export function diffState(prev, next, actorId) {
     if (!(key in nextDays)) updates[`overrides/${key}`] = null;
   });
 
+  /* ---- Time requests, one path each ------------------------------------- */
+  const prevReqs = new Map((prev.requests || []).map((r) => [r.id, r]));
+  const nextReqs = new Map((next.requests || []).map((r) => [r.id, r]));
+  nextReqs.forEach((request, id) => {
+    if (!deepEqual(prevReqs.get(id), request)) updates[`requests/${id}`] = request;
+  });
+  prevReqs.forEach((_request, id) => {
+    if (!nextReqs.has(id)) updates[`requests/${id}`] = null;
+  });
+
   /* ---- Shared structures ----------------------------------------------- */
   if (!deepEqual(prev.rotation, next.rotation)) updates.rotation = next.rotation;
   if (!deepEqual(prev.groups, next.groups)) updates.groups = next.groups;
@@ -125,6 +135,9 @@ export function stateFromSnapshot(snapshot, fallback, personal = {}) {
     groups: raw.groups || fallback.groups,
     rotation: raw.rotation || fallback.rotation,
     overrides: raw.overrides || {},
+    // Always replaced, never inherited from the fallback, so an answered
+    // request disappears everywhere instead of lingering on this device.
+    requests: raw.requests ? Object.values(raw.requests) : [],
     log: raw.log
       ? Object.values(raw.log).sort((a, b) => String(b.at).localeCompare(String(a.at)))
       : [],

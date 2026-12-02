@@ -5,6 +5,9 @@
                     devices of the person it is for, then deletes the item.
    towelReminders   Every evening, tells the groups that have towel duty
                     tomorrow.
+   requestsTick     Every 15 minutes, approves any time request whose start
+                    has arrived unanswered, and reminds whoever still has to
+                    answer the rest.
 
    Messages carry only data. The app's service worker shows them, which
    keeps one notification per message on every device.
@@ -16,9 +19,9 @@ import { initializeApp } from 'firebase-admin/app';
 import { getDatabase } from 'firebase-admin/database';
 import { getMessaging } from 'firebase-admin/messaging';
 
-import { defaultState, normalize } from './shared/store.js';
-import { stateFromSnapshot } from './shared/sync-diff.js';
-import { towelReminders } from './shared/notify.js';
+import { autoApproveRequests, defaultState, markReminded, normalize } from './shared/store.js';
+import { diffState, isEmptyDiff, stateFromSnapshot } from './shared/sync-diff.js';
+import { autoApproveMessages, requestReminders, towelReminders } from './shared/notify.js';
 
 const ROOT = 'portal/v3';
 const TIME_ZONE = 'America/Los_Angeles';
@@ -88,5 +91,42 @@ export const towelRemindersEvening = onSchedule(
 
     const reminders = towelReminders(state, today, tomorrow);
     await Promise.all(reminders.map((r) => sendToUser(r.userId, r)));
+  }
+);
+
+/** Minutes past midnight for a moment, in the household's time zone. */
+function minutesIn(date) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: TIME_ZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date);
+  const hour = Number(parts.find((p) => p.type === 'hour').value);
+  const minute = Number(parts.find((p) => p.type === 'minute').value);
+  return hour * 60 + minute;
+}
+
+export const requestsTick = onSchedule(
+  { schedule: '*/15 * * * *', timeZone: TIME_ZONE },
+  async () => {
+    const db = getDatabase();
+    const snap = await db.ref(ROOT).get();
+    const prev = normalize(stateFromSnapshot(snap.val() || {}, defaultState(), {}));
+    if (prev.requests.length === 0) return;
+
+    const now = new Date();
+    const nowKey = dateKeyIn(now);
+    const nowMinutes = minutesIn(now);
+
+    const { state: afterAuto, outcomes } = autoApproveRequests(prev, nowKey, nowMinutes);
+    const { messages, reminded } = requestReminders(afterAuto, { nowMs: now.getTime(), nowKey, nowMinutes });
+    const next = markReminded(afterAuto, reminded, now.toISOString());
+
+    const updates = diffState(prev, next, null);
+    if (!isEmptyDiff(updates)) await db.ref(ROOT).update(updates);
+
+    const all = [...autoApproveMessages(prev, outcomes), ...messages];
+    await Promise.all(all.map((m) => sendToUser(m.userId, m)));
   }
 );

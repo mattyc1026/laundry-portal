@@ -184,15 +184,15 @@ test('towel badges land on the right bookings', () => {
 
 /* ---- booking flow -------------------------------------------------------- */
 
-test('taking occupied time requires acknowledgement', () => {
+test('nobody but the admin can book over someone else directly', () => {
   const state = defaultState();
   const sunday = future(0);
   const attempt = book(state, {
     key: sunday, groupId: 'matthew-michael', start: PM12, end: PM3,
-    actorId: 'miker', mode: 'replace', acknowledged: false,
+    actorId: 'miker', mode: 'replace',
   });
   assert.equal(attempt.result.ok, false);
-  assert.match(attempt.result.message, /permission/i);
+  assert.match(attempt.result.message, /request/i);
 });
 
 test('replacing splits the existing booking around the new one', () => {

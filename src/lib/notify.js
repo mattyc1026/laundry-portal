@@ -11,6 +11,7 @@
    ========================================================================== */
 
 import { addDays, DAY_FULL, formatShortDate, toKey } from './date.js';
+import { minutesUntil, pendingTargets } from './store.js';
 import { activeGroups, resolveDay, TOWEL_MODES } from './schedule.js';
 import { formatSlot } from './time.js';
 
@@ -86,6 +87,68 @@ export function buildNotifications(prev, next, actorId, today) {
   const prevGroups = new Map(prev.groups.map((g) => [g.id, g]));
   const nextGroups = new Map(next.groups.map((g) => [g.id, g]));
   const recipients = (group) => (group?.members || []).filter((m) => m !== actorId);
+  const recipientsOf = (groupId) => recipients(nextGroups.get(groupId) || prevGroups.get(groupId));
+
+  /* ---- Time requests ---------------------------------------------------- */
+  // Dates a resolved request changed are reported here, once, rather than
+  // again below as "someone took your time".
+  const settledByRequest = new Set();
+  const groupName = (id) => (nextGroups.get(id) || prevGroups.get(id))?.label || 'someone';
+  const membersOf = (id) => (nextGroups.get(id) || prevGroups.get(id))?.members || [];
+  const prevRequests = new Map((prev.requests || []).map((r) => [r.id, r]));
+  const nextRequests = new Map((next.requests || []).map((r) => [r.id, r]));
+
+  const askLine = (r) => {
+    let line = `${firstName(next, r.requesterId)} is asking for your ${formatShortDate(r.key)} time (${formatSlot(r)}).`;
+    if (r.mode === 'swap' && r.swapKey) line += ` They'd give you ${formatShortDate(r.swapKey)} in exchange.`;
+    if (r.note) line += ` "${r.note}"`;
+    return line;
+  };
+
+  nextRequests.forEach((r, id) => {
+    const before = prevRequests.get(id);
+    const newTargets = before ? r.targets.filter((t) => !before.targets.includes(t)) : r.targets;
+    newTargets.forEach((t) => recipientsOf(t).forEach((u) => out.add(u, askLine(r))));
+
+    if (before) {
+      const newlyApproved = r.targets.filter((t) => r.approvals[t] && !before.approvals[t]);
+      const waiting = pendingTargets(r);
+      if (newlyApproved.length > 0 && waiting.length > 0) {
+        const line = `${actor} approved your ${formatShortDate(r.key)} request. Still waiting on ${waiting.map(groupName).join(' and ')}.`;
+        recipientsOf(r.groupId).forEach((u) => out.add(u, line));
+      }
+    }
+  });
+
+  prevRequests.forEach((r, id) => {
+    if (nextRequests.has(id)) return;
+    const entry = (next.log || []).find((e) => e.requestId === id);
+    if (!entry) return;
+    const label = formatShortDate(r.key);
+    const requester = firstName(next, r.requesterId);
+    if (entry.action === 'request-approved') {
+      settledByRequest.add(`${r.key}|${r.groupId}`);
+      r.targets.forEach((t) => settledByRequest.add(`${r.key}|${t}`));
+      if (r.swapKey) {
+        settledByRequest.add(`${r.swapKey}|${r.groupId}`);
+        r.targets.forEach((t) => settledByRequest.add(`${r.swapKey}|${t}`));
+      }
+      recipientsOf(r.groupId).forEach((u) =>
+        out.add(u, `${actor} approved your request. ${label}, ${formatSlot(r)} is yours.`)
+      );
+      r.targets.forEach((t) =>
+        recipientsOf(t).forEach((u) => out.add(u, `${actor} approved ${requester}'s request for your ${label} time.`))
+      );
+    } else if (entry.action === 'request-declined') {
+      recipientsOf(r.groupId).forEach((u) => out.add(u, `${actor} declined your request for ${label}.`));
+    } else if (entry.action === 'request-cancelled') {
+      pendingTargets(r).forEach((t) =>
+        recipientsOf(t).forEach((u) => out.add(u, `${requester} withdrew the request for your ${label} time.`))
+      );
+    } else if (entry.action === 'request-dropped') {
+      recipientsOf(r.groupId).forEach((u) => out.add(u, `Your request for ${label} could no longer go through.`));
+    }
+  });
 
   /* ---- Groups: membership, name, color, towel mode, dismantled --------- */
   const everyoneToldTowelsChanged = prev.settings.towelRotation !== next.settings.towelRotation;
@@ -162,6 +225,7 @@ export function buildNotifications(prev, next, actorId, today) {
     ids.forEach((id) => {
       const group = nextGroups.get(id) || prevGroups.get(id);
       if (!group || group.archived) return;
+      if (settledByRequest.has(`${key}|${id}`)) return;
       const people = recipients(group);
       if (people.length === 0) return;
 
@@ -236,4 +300,77 @@ export function towelReminders(state, today, tomorrow) {
     });
   });
   return out;
+}
+
+/* ---- Request reminders ---------------------------------------------------
+   A request nobody has answered keeps reminding the people who still have
+   to answer it, more often as its date gets closer, and only between 8 AM
+   and 9 PM. Once its time arrives it is approved automatically.
+   ------------------------------------------------------------------------- */
+
+const QUIET_BEFORE = 8 * 60;
+const QUIET_AFTER = 21 * 60;
+
+/** How long to wait between reminders, by how far away the request is. */
+export function reminderInterval(minutesAway) {
+  if (minutesAway <= 24 * 60) return 60;
+  if (minutesAway <= 48 * 60) return 120;
+  if (minutesAway <= 72 * 60) return 6 * 60;
+  if (minutesAway <= 7 * 24 * 60) return 24 * 60;
+  return 48 * 60;
+}
+
+/**
+ * Which pending requests are due a reminder now, and what to send.
+ * `nowKey` and `nowMinutes` are the household's local date and time.
+ */
+export function requestReminders(state, { nowMs, nowKey, nowMinutes }) {
+  const messages = [];
+  const reminded = [];
+  if (nowMinutes < QUIET_BEFORE || nowMinutes > QUIET_AFTER) return { messages, reminded };
+
+  (state.requests || []).forEach((r) => {
+    const away = minutesUntil(r, nowKey, nowMinutes);
+    if (away <= 0) return;
+    const last = Date.parse(r.remindedAt || r.createdAt) || 0;
+    // A few minutes of slack so a check that runs slightly early still counts.
+    if (nowMs - last < (reminderInterval(away) - 5) * 60000) return;
+
+    const people = pendingTargets(r).flatMap((t) => state.groups.find((g) => g.id === t)?.members || []);
+    if (people.length === 0) return;
+    const body =
+      `${firstName(state, r.requesterId)} is still waiting on your answer for ` +
+      `${formatShortDate(r.key)}, ${formatSlot(r)}. It's approved automatically if it isn't answered by then.`;
+    people.forEach((userId) => messages.push({ userId, title: 'Request waiting', body }));
+    reminded.push(r.id);
+  });
+  return { messages, reminded };
+}
+
+/** What to tell people about requests that were approved or dropped automatically. */
+export function autoApproveMessages(state, outcomes) {
+  const messages = [];
+  outcomes.forEach(({ request: r, outcome }) => {
+    const label = formatShortDate(r.key);
+    const members = (id) => state.groups.find((g) => g.id === id)?.members || [];
+    if (outcome === 'approved') {
+      members(r.groupId).forEach((userId) =>
+        messages.push({ userId, title: 'Laundry schedule', body: `Your request for ${label} went through automatically.` })
+      );
+      r.targets.forEach((t) =>
+        members(t).forEach((userId) =>
+          messages.push({
+            userId,
+            title: 'Laundry schedule',
+            body: `${firstName(state, r.requesterId)}'s request for your ${label} time was approved automatically because it wasn't answered.`,
+          })
+        )
+      );
+    } else {
+      members(r.groupId).forEach((userId) =>
+        messages.push({ userId, title: 'Laundry schedule', body: `Your request for ${label} could no longer go through.` })
+      );
+    }
+  });
+  return messages;
 }
