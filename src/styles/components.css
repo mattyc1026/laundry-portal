@@ -19,14 +19,10 @@
 }
 .topbar[data-stuck='true'] { border-bottom-color: var(--border); }
 
-/* A solid strip pinned behind the iPhone status bar. iOS looks for a solid
-   bar fixed to the top of the screen; without one it lays its own frosted
-   blur over the top of home screen apps. */
-.status-strip {
-  position: fixed; top: 0; left: 0; right: 0; z-index: 41;
-  height: var(--safe-t);
-  background: var(--page-bg);
-  pointer-events: none;
+/* Opened from the iPhone home screen, iOS blurs the top of the screen well
+   past the status bar, so the header's contents start below that blur. */
+@media (display-mode: standalone) {
+  .topbar { padding-top: calc(var(--safe-t) + 90px); }
 }
 
 .brand { display: flex; align-items: center; gap: 11px; min-width: 0; margin-right: auto; }

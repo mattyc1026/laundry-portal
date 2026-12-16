@@ -736,7 +736,6 @@
   box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
 }
 :root[data-theme='terminal'] .sheet { border: 2px double var(--accent); }
-:root[data-theme='terminal'] .status-strip,
 :root[data-theme='terminal'] .topbar,
 :root[data-theme='terminal'] .tabbar { background: #000; backdrop-filter: none; -webkit-backdrop-filter: none; }
 :root[data-theme='terminal'] .topbar { border-bottom: 1px dashed var(--border2); }
@@ -812,7 +811,6 @@
   font-weight: 700; letter-spacing: 0;
 }
 :root[data-theme='macintosh'] .sheet__close { background: #fff; border: 1px solid #000; border-radius: 0; color: #000; }
-:root[data-theme='macintosh'] .status-strip { background: #fff; }
 :root[data-theme='macintosh'] .topbar {
   background: #fff; border-bottom: 1px solid #000; backdrop-filter: none; -webkit-backdrop-filter: none;
 }
@@ -961,8 +959,7 @@
   background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, 0.6) 50%, transparent 70%);
   background-size: 220% 100%;
 }
-:root[data-theme='barbie'] .topbar,
-:root[data-theme='barbie'] .status-strip { background: #ff4fa8; }
+:root[data-theme='barbie'] .topbar { background: #ff4fa8; }
 :root[data-theme='barbie'] .tabbar { background: rgba(255, 79, 168, 0.75); }
 :root[data-theme='barbie'] .brand__sub { color: #fff; }
 :root[data-theme='barbie'] .tabbar__item { color: rgba(255, 255, 255, 0.85); }
