@@ -959,7 +959,7 @@
   background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, 0.6) 50%, transparent 70%);
   background-size: 220% 100%;
 }
-:root[data-theme='barbie'] .topbar,
+:root[data-theme='barbie'] .topbar { background: #ff4fa8; }
 :root[data-theme='barbie'] .tabbar { background: rgba(255, 79, 168, 0.75); }
 :root[data-theme='barbie'] .brand__sub { color: #fff; }
 :root[data-theme='barbie'] .tabbar__item { color: rgba(255, 255, 255, 0.85); }

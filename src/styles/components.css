@@ -11,10 +11,9 @@
   position: sticky; top: 0; z-index: 40;
   display: flex; align-items: center; gap: 14px;
   padding: calc(var(--safe-t) + 20px) calc(var(--safe-r) + 18px) 10px calc(var(--safe-l) + 18px);
+  /* Solid, not see-through: on iPhone home screen apps a see-through
+     header makes iOS lay its own frosted blur over the top of the screen. */
   background: var(--page-bg);
-  background: color-mix(in srgb, var(--page-bg) 74%, transparent);
-  backdrop-filter: saturate(180%) blur(24px);
-  -webkit-backdrop-filter: saturate(180%) blur(24px);
   border-bottom: 1px solid transparent;
   transition: border-color var(--dur-mid) var(--ease-standard);
 }
