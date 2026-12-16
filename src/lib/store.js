@@ -121,6 +121,9 @@ function sanitizeRequest(raw, groupIds, activeIds) {
   const mode = raw.mode === 'swap' && isValidKey(raw.swapKey) ? 'swap' : 'replace';
   return {
     id: raw.id,
+    // 'take': the requester wants this time. 'remove': they want the target
+    // taken off it.
+    kind: raw.kind === 'remove' ? 'remove' : 'take',
     key: raw.key,
     groupId: raw.groupId,
     requesterId: typeof raw.requesterId === 'string' ? raw.requesterId : '',
@@ -484,15 +487,23 @@ export function book(state, { key, groupId, start, end, actorId, mode = 'free', 
   return ok(next, admin ? `${label} booked.` : 'Booked.');
 }
 
-export function removeBooking(state, key, bookingId, actorId, acknowledged = false) {
+export function removeBooking(state, key, bookingId, actorId) {
   const current = bookingsOf(state, key);
   const target = current.find((b) => b.id === bookingId);
   if (!target) return fail(state, 'That booking is gone.');
-  // Removing someone else needs the same confirmation as taking their time.
+  // Removing someone else goes through a request; only the admin can choose
+  // to remove them outright.
   const own = groupForUser(state, actorId)?.id === target.groupId;
-  if (!isAdminId(actorId) && !own && !acknowledged) {
-    return fail(state, 'Confirm you have their permission before removing them.');
+  if (!isAdminId(actorId) && !own) {
+    return fail(state, 'Send them a request instead.');
   }
+  return dropBooking(state, key, bookingId, actorId);
+}
+
+function dropBooking(state, key, bookingId, actorId) {
+  const current = bookingsOf(state, key);
+  const target = current.find((b) => b.id === bookingId);
+  if (!target) return fail(state, 'That booking is gone.');
   const next = setBookings(state, key, current.filter((b) => b.id !== bookingId));
   return ok(
     logged(next, actorId, 'remove', `${groupLabel(state, target.groupId)} removed from ${key}`),
@@ -607,7 +618,7 @@ export function requestTime(state, { key, groupId, start, end, note = '', mode =
   }
 
   const duplicate = state.requests.some(
-    (r) => r.key === key && r.groupId === groupId && r.start < end && start < r.end
+    (r) => r.kind !== 'remove' && r.key === key && r.groupId === groupId && r.start < end && start < r.end
   );
   if (duplicate) return fail(state, 'You already have a request waiting for that time.');
 
@@ -640,6 +651,52 @@ export function requestTime(state, { key, groupId, start, end, note = '', mode =
   return ok(next, `Request sent to ${labels}.`);
 }
 
+/** Asks the owner of a booking to come off it. */
+export function requestRemoval(state, { key, bookingId, note = '', actorId }) {
+  const admin = isAdminId(actorId);
+  if (!isValidKey(key)) return fail(state, 'That date is not valid.');
+  const day = resolveDay(state, key);
+  if (!day || day.blocked) return fail(state, 'That day is blocked.');
+  if (day.isPast && !admin) return fail(state, 'That day has already passed.');
+  const booking = bookingsOf(state, key).find((b) => b.id === bookingId);
+  if (!booking) return fail(state, 'That booking is gone.');
+  const mine = groupForUser(state, actorId)?.id;
+  if (!mine) return fail(state, 'Your account is not on the calendar yet.');
+  if (booking.groupId === mine) return removeBooking(state, key, bookingId, actorId);
+
+  const duplicate = state.requests.some(
+    (r) => r.kind === 'remove' && r.key === key && r.targets.includes(booking.groupId) && r.start === booking.start
+  );
+  if (duplicate) return fail(state, 'A request to remove them is already waiting.');
+
+  const now = new Date().toISOString();
+  const request = {
+    id: newBookingId('r'),
+    kind: 'remove',
+    key,
+    groupId: mine,
+    requesterId: actorId,
+    start: booking.start,
+    end: booking.end,
+    note: String(note || '').trim().slice(0, REQUEST_NOTE_MAX),
+    mode: 'replace',
+    swapKey: null,
+    targets: [booking.groupId],
+    approvals: {},
+    createdAt: now,
+    remindedAt: now,
+  };
+  const label = groupLabel(state, booking.groupId);
+  const next = logged(
+    withRequest(state, request),
+    actorId,
+    'request',
+    `${groupLabel(state, mine)} asked ${label} to come off ${formatSlot(request)} on ${key}`,
+    { requestId: request.id }
+  );
+  return ok(next, `Request sent to ${label}.`);
+}
+
 /**
  * Carries out a request every target has said yes to. If someone new has
  * since booked part of that time, they are asked too instead of being
@@ -659,6 +716,25 @@ function carryOut(state, request, actorId, action, approveAll = false) {
       { requestId: request.id }
     );
     return ok(next, 'That request could no longer go through.', 'info');
+  }
+
+  if (request.kind === 'remove') {
+    const target = request.targets[0];
+    const booking = bookingsOf(state, request.key).find(
+      (b) => b.groupId === target && b.start === request.start && b.end === request.end
+    );
+    if (!booking) {
+      const next = logged(withoutRequest(state, request.id), actorId, 'request-dropped',
+        `${requester}'s request for ${request.key} could not go through`, { requestId: request.id });
+      return ok(next, 'That request could no longer go through.', 'info');
+    }
+    const removed = dropBooking(withoutRequest(state, request.id), request.key, booking.id, request.requesterId || actorId);
+    const detail =
+      action === 'request-auto'
+        ? `${groupLabel(state, target)} came off ${request.key} automatically for ${requester}`
+        : `${groupLabel(state, target)} came off ${request.key} for ${requester}`;
+    const next = logged(removed.state, actorId, action, detail, { requestId: request.id });
+    return ok(next, `Approved. ${groupLabel(state, target)} is off that time.`);
   }
 
   const inTheWay = clashGroups(state, request.key, request.groupId, request.start, request.end);

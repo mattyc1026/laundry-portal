@@ -98,6 +98,11 @@ export function buildNotifications(prev, next, actorId, today) {
   const nextRequests = new Map((next.requests || []).map((r) => [r.id, r]));
 
   const askLine = (r) => {
+    if (r.kind === 'remove') {
+      let line = `${firstName(next, r.requesterId)} is asking you to come off ${formatShortDate(r.key)} (${formatSlot(r)}).`;
+      if (r.note) line += ` "${r.note}"`;
+      return line;
+    }
     let line = `${firstName(next, r.requesterId)} is asking for your ${formatShortDate(r.key)} time (${formatSlot(r)}).`;
     if (r.mode === 'swap' && r.swapKey) line += ` They'd give you ${formatShortDate(r.swapKey)} in exchange.`;
     if (r.note) line += ` "${r.note}"`;
@@ -132,12 +137,21 @@ export function buildNotifications(prev, next, actorId, today) {
         settledByRequest.add(`${r.swapKey}|${r.groupId}`);
         r.targets.forEach((t) => settledByRequest.add(`${r.swapKey}|${t}`));
       }
-      recipientsOf(r.groupId).forEach((u) =>
-        out.add(u, `${actor} approved your request. ${label}, ${formatSlot(r)} is yours.`)
-      );
-      r.targets.forEach((t) =>
-        recipientsOf(t).forEach((u) => out.add(u, `${actor} approved ${requester}'s request for your ${label} time.`))
-      );
+      if (r.kind === 'remove') {
+        recipientsOf(r.groupId).forEach((u) =>
+          out.add(u, `${actor} approved your request. ${groupName(r.targets[0])} is off ${label}.`)
+        );
+        r.targets.forEach((t) =>
+          recipientsOf(t).forEach((u) => out.add(u, `${actor} approved ${requester}'s request. You're off ${label}.`))
+        );
+      } else {
+        recipientsOf(r.groupId).forEach((u) =>
+          out.add(u, `${actor} approved your request. ${label}, ${formatSlot(r)} is yours.`)
+        );
+        r.targets.forEach((t) =>
+          recipientsOf(t).forEach((u) => out.add(u, `${actor} approved ${requester}'s request for your ${label} time.`))
+        );
+      }
     } else if (entry.action === 'request-declined') {
       recipientsOf(r.groupId).forEach((u) => out.add(u, `${actor} declined your request for ${label}.`));
     } else if (entry.action === 'request-cancelled') {

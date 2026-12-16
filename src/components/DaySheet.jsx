@@ -19,6 +19,7 @@ import {
   editBooking,
   removeBooking,
   REQUEST_NOTE_MAX,
+  requestRemoval,
   requestTime,
   resetDay,
   setBlocked,
@@ -85,7 +86,8 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
   const [note, setNote] = useState('');
   // Someone else's booking being removed, waiting on the permission prompt.
   const [removing, setRemoving] = useState(null); // { index, label }
-  const [removeAck, setRemoveAck] = useState(false);
+  // Only the admin can choose to remove someone outright instead of asking.
+  const [removeAsk, setRemoveAsk] = useState(true);
   const [resolution, setResolution] = useState('replace'); // replace | swap
   const [swapKey, setSwapKey] = useState('');
   // The admin can book on behalf of anyone. Everyone else books as themselves.
@@ -195,16 +197,20 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
     const target = day.bookings[index];
     if (!target) return;
     const own = target.groupId === myGroup?.id;
-    if (!isAdmin && !own && !confirmed) {
+    if (!own && !confirmed) {
       setRemoving({ index, label: target.label });
-      setRemoveAck(false);
+      setRemoveAsk(true);
+      setNote('');
       setMode('remove');
       return;
     }
+    const ask = !own && (!isAdmin || removeAsk);
     run((s) => {
       const live = bookingsOf(s, day.key)[index];
       if (!live) return { state: s, result: { ok: false, message: 'That booking is gone.', type: 'error' } };
-      return removeBooking(s, day.key, live.id, viewer.id, confirmed);
+      return ask
+        ? requestRemoval(s, { key: day.key, bookingId: live.id, note, actorId: viewer.id })
+        : removeBooking(s, day.key, live.id, viewer.id);
     }, mode === 'edit' || mode === 'remove');
   }
 
@@ -244,15 +250,17 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
         <button type="button" className="btn btn--secondary pressable" onClick={() => setMode('idle')}>
           Back
         </button>
-        <button
-          type="button"
-          className="btn btn--danger pressable"
-          disabled={!removeAck}
-          onClick={() => removeAt(removing.index, true)}
-        >
-          <Icon name="trash" size={16} />
-          Remove {removing.label}
-        </button>
+        {!isAdmin || removeAsk ? (
+          <button type="button" className="btn btn--primary pressable" onClick={() => removeAt(removing.index, true)}>
+            <Icon name="check" size={16} />
+            Send request
+          </button>
+        ) : (
+          <button type="button" className="btn btn--danger pressable" onClick={() => removeAt(removing.index, true)}>
+            <Icon name="trash" size={16} />
+            Remove {removing.label}
+          </button>
+        )}
       </>
     );
   } else if (mode === 'edit') {
@@ -338,12 +346,36 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
         <div className="sheet__stack" style={{ marginBottom: 15 }}>
           <div className="callout">
             <div className="callout__title">Remove {removing.label}?</div>
-            {removing.label} will be taken off this day.
+            {!isAdmin || removeAsk ? 'They stay on this day until they approve.' : 'They come off this day right away.'}
           </div>
-          <label className="check-row">
-            <input type="checkbox" checked={removeAck} onChange={(e) => setRemoveAck(e.target.checked)} />
-            <span>I asked {removing.label} and have their permission to remove them.</span>
-          </label>
+          {isAdmin ? (
+            <div className="rows">
+              <button type="button" className="row pressable" aria-pressed={removeAsk} onClick={() => setRemoveAsk(true)}>
+                <Icon name={removeAsk ? 'check' : 'square'} size={17} />
+                <div className="row__body">
+                  <div className="row__title">Send a request</div>
+                </div>
+              </button>
+              <button type="button" className="row pressable" aria-pressed={!removeAsk} onClick={() => setRemoveAsk(false)}>
+                <Icon name={!removeAsk ? 'check' : 'square'} size={17} />
+                <div className="row__body">
+                  <div className="row__title">Remove now</div>
+                </div>
+              </button>
+            </div>
+          ) : null}
+          {!isAdmin || removeAsk ? (
+            <div className="field">
+              <label className="field__label" htmlFor="remove-note">Note (optional)</label>
+              <input
+                id="remove-note"
+                className="input"
+                value={note}
+                maxLength={REQUEST_NOTE_MAX}
+                onChange={(e) => setNote(e.target.value)}
+              />
+            </div>
+          ) : null}
         </div>
       ) : null}
 

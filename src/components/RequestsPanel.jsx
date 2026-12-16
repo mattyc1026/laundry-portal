@@ -29,19 +29,26 @@ export function RequestRow({ state, request, viewer, dispatch, push, showDate = 
     haptic(result.ok ? 'success' : 'error');
   }
 
-  const title = fromMe
-    ? `${showDate ? `${formatShortDate(request.key)} · ` : ''}${formatSlot(request)}`
-    : `${userLabel(state, request.requesterId)} wants ${showDate ? formatShortDate(request.key) : 'this time'}`;
+  const removal = request.kind === 'remove';
+  const owner = groupLabel(state, request.targets[0]);
+  const when = showDate ? formatShortDate(request.key) : 'this time';
+  const title = removal
+    ? fromMe
+      ? `Remove ${owner} · ${when}`
+      : `${userLabel(state, request.requesterId)} asks you to come off ${when}`
+    : fromMe
+      ? `${showDate ? `${formatShortDate(request.key)} · ` : ''}${formatSlot(request)}`
+      : `${userLabel(state, request.requesterId)} wants ${when}`;
 
   const details = [];
-  if (!fromMe) details.push(formatSlot(request));
+  if (!fromMe || removal) details.push(formatSlot(request));
   if (forOther) details.push(`for ${groupLabel(state, request.groupId)}`);
   if (request.mode === 'swap' && request.swapKey) details.push(`offers ${formatShortDate(request.swapKey)}`);
   if (fromMe || !answer) details.push(`waiting on ${waiting.join(' and ')}`);
 
   return (
     <div className="row" style={{ flexWrap: 'wrap', rowGap: 8 }}>
-      <Icon name={request.mode === 'swap' ? 'swap' : 'inbox'} size={17} />
+      <Icon name={removal ? 'trash' : request.mode === 'swap' ? 'swap' : 'inbox'} size={17} />
       <div className="row__body" style={{ minWidth: 140 }}>
         <div className="row__title">{title}</div>
         <div className="row__sub">{details.join(' · ')}</div>

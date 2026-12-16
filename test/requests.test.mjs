@@ -11,6 +11,8 @@ import {
   defaultState,
   markReminded,
   normalize,
+  removeBooking,
+  requestRemoval,
   requestTime,
   respondToRequest,
 } from '../src/lib/store.js';
@@ -172,4 +174,46 @@ test('requests sync through the database and come back intact', () => {
   delete snap.requests[id].approvals;
   assert.equal(normalize(stateFromSnapshot(snap, before, {})).requests.length, 1);
   assert.equal(normalize(stateFromSnapshot({}, after, {})).requests.length, 0);
+});
+
+/* ---- Removal requests ---------------------------------------------------- */
+
+test('asking someone to come off a day sends a request and removes them once approved', () => {
+  const sunday = future(0);
+  const state = defaultState();
+  const id = resolveDay(state, sunday).bookings[0].id;
+  const asked = requestRemoval(state, { key: sunday, bookingId: id, note: 'Need it', actorId: 'scottc' });
+  assert.equal(asked.result.ok, true, asked.result.message);
+  assert.equal(asked.state.requests[0].kind, 'remove');
+  assert.deepEqual(slots(asked.state, sunday), slots(state, sunday), 'nothing changes yet');
+
+  const sent = buildNotifications(state, asked.state, 'scottc', TODAY);
+  assert.deepEqual(sent.map((m) => m.userId), ['malakail']);
+  assert.match(sent[0].body, /asking you to come off/);
+
+  const done = respondToRequest(asked.state, asked.state.requests[0].id, true, 'malakail');
+  assert.equal(done.result.ok, true, done.result.message);
+  assert.deepEqual(slots(done.state, sunday), []);
+  const told = buildNotifications(asked.state, done.state, 'malakail', TODAY);
+  assert.ok(told.some((m) => m.userId === 'scottc' && /MALAKAI is off/.test(m.body)));
+});
+
+test('a removal nobody answers happens automatically when that time arrives', () => {
+  const sunday = future(0);
+  const state = defaultState();
+  const id = resolveDay(state, sunday).bookings[0].id;
+  const asked = requestRemoval(state, { key: sunday, bookingId: id, actorId: 'scottc' }).state;
+  const due = autoApproveRequests(asked, sunday, 0);
+  assert.equal(due.outcomes[0].outcome, 'approved');
+  assert.deepEqual(slots(due.state, sunday), []);
+});
+
+test('declining a removal keeps them on the day; the admin can still remove directly', () => {
+  const sunday = future(0);
+  const state = defaultState();
+  const id = resolveDay(state, sunday).bookings[0].id;
+  const asked = requestRemoval(state, { key: sunday, bookingId: id, actorId: 'scottc' }).state;
+  const no = respondToRequest(asked, asked.requests[0].id, false, 'malakail').state;
+  assert.deepEqual(slots(no, sunday), slots(state, sunday));
+  assert.equal(removeBooking(state, sunday, id, 'matthewc').result.ok, true);
 });

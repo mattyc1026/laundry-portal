@@ -771,14 +771,13 @@ test('the admin can still switch towels on by hand for a non-default date', () =
   assert.equal(booked.towels, true);
 });
 
-test('removing someone else needs their permission confirmed, removing yourself does not', () => {
+test('only the admin can remove someone else directly; anyone can remove themselves', () => {
   const sunday = future(0); // malakai's recurring day
   const state = defaultState();
   const id = resolveDay(state, sunday).bookings[0].id;
-  const unconfirmed = removeBooking(state, sunday, id, 'scottc');
-  assert.equal(unconfirmed.result.ok, false);
-  assert.match(unconfirmed.result.message, /permission/i);
-  assert.equal(removeBooking(state, sunday, id, 'scottc', true).result.ok, true);
+  const attempt = removeBooking(state, sunday, id, 'scottc');
+  assert.equal(attempt.result.ok, false);
+  assert.match(attempt.result.message, /request/i);
   assert.equal(removeBooking(state, sunday, id, 'malakail').result.ok, true);
   assert.equal(removeBooking(state, sunday, id, 'matthewc').result.ok, true);
 });
