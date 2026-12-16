@@ -11,7 +11,7 @@
    rather than an oversight.
    ========================================================================== */
 
-import { isValidKey, todayKey } from './date.js';
+import { daysBetween, isValidKey, todayKey } from './date.js';
 import { applyBooking, conflictsFor, DAY_END, DAY_START, formatSlot } from './time.js';
 import { THEMES, DEFAULT_THEME } from './themes.js';
 import {
@@ -67,6 +67,7 @@ export function defaultState() {
       'matthew-michael',
     ],
     overrides: {},
+    requests: [],
     log: [],
     settings: {
       towelRotation: true,
@@ -96,6 +97,42 @@ function sanitizeBooking(raw, groupIds) {
     start: s,
     end: e,
     note: typeof raw.note === 'string' ? raw.note.slice(0, 200) : '',
+  };
+}
+
+/** Longest note someone can attach to a time request. */
+export const REQUEST_NOTE_MAX = 140;
+
+function sanitizeRequest(raw, groupIds, activeIds) {
+  if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string') return null;
+  if (!isValidKey(raw.key) || !activeIds.has(raw.groupId)) return null;
+  const start = Number(raw.start);
+  const end = Number(raw.end);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end - start <= 0) return null;
+  const list = Array.isArray(raw.targets) ? raw.targets : Object.values(raw.targets || {});
+  const targets = [...new Set(list.filter((t) => groupIds.has(t) && t !== raw.groupId))];
+  if (targets.length === 0) return null;
+  const approvals = {};
+  Object.entries(raw.approvals && typeof raw.approvals === 'object' ? raw.approvals : {}).forEach(
+    ([groupId, yes]) => {
+      if (yes === true && targets.includes(groupId)) approvals[groupId] = true;
+    }
+  );
+  const mode = raw.mode === 'swap' && isValidKey(raw.swapKey) ? 'swap' : 'replace';
+  return {
+    id: raw.id,
+    key: raw.key,
+    groupId: raw.groupId,
+    requesterId: typeof raw.requesterId === 'string' ? raw.requesterId : '',
+    start: Math.max(DAY_START, Math.round(start)),
+    end: Math.min(DAY_END, Math.round(end)),
+    note: typeof raw.note === 'string' ? raw.note.slice(0, REQUEST_NOTE_MAX) : '',
+    mode,
+    swapKey: mode === 'swap' ? raw.swapKey : null,
+    targets,
+    approvals,
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
+    remindedAt: typeof raw.remindedAt === 'string' ? raw.remindedAt : null,
   };
 }
 
@@ -224,6 +261,14 @@ export function normalize(raw) {
     }
   );
 
+  const rawRequests = Array.isArray(raw.requests)
+    ? raw.requests
+    : Object.values(raw.requests && typeof raw.requests === 'object' ? raw.requests : {});
+  const requests = rawRequests
+    .map((r) => sanitizeRequest(r, groupIds, activeIds))
+    .filter(Boolean)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+
   const log = (Array.isArray(raw.log) ? raw.log : [])
     .filter((e) => e && typeof e === 'object' && e.action)
     .slice(0, MAX_LOG)
@@ -233,6 +278,7 @@ export function normalize(raw) {
       actorId: typeof e.actorId === 'string' ? e.actorId : 'unknown',
       action: String(e.action).slice(0, 40),
       detail: typeof e.detail === 'string' ? e.detail.slice(0, 240) : '',
+      ...(typeof e.requestId === 'string' ? { requestId: e.requestId } : {}),
     }));
 
   const s = raw.settings && typeof raw.settings === 'object' ? raw.settings : {};
@@ -244,6 +290,7 @@ export function normalize(raw) {
     groups,
     rotation,
     overrides,
+    requests,
     log,
     settings: {
       towelRotation: s.towelRotation !== false,
@@ -309,13 +356,14 @@ function fail(state, message) {
 }
 
 /** Appends to the activity history the admin tab reads. */
-function logged(state, actorId, action, detail) {
+function logged(state, actorId, action, detail, extra = {}) {
   const entry = {
     id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
     at: new Date().toISOString(),
     actorId,
     action,
     detail,
+    ...extra,
   };
   return { ...state, log: [entry, ...state.log].slice(0, MAX_LOG) };
 }
@@ -477,13 +525,275 @@ export function editBooking(state, key, bookingId, patch, actorId) {
   return ok(logged(next, actorId, 'edit', detail), 'Updated.');
 }
 
+/* ---- Requests ------------------------------------------------------------
+   The admin can ask for time someone already has instead of taking it.
+   Every group whose time it overlaps has to approve; any one of them
+   declining ends it. A request nobody answers is approved automatically
+   once its start time arrives.
+   ---------------------------------------------------------------------- */
+
+function clashGroups(state, key, groupId, start, end) {
+  const clashes = conflictsFor(bookingsOf(state, key), { start, end, groupId });
+  return [...new Set(clashes.map((c) => c.groupId).filter((id) => id !== groupId))];
+}
+
+function withoutRequest(state, id) {
+  return { ...state, requests: state.requests.filter((r) => r.id !== id) };
+}
+
+function withRequest(state, request) {
+  const others = state.requests.filter((r) => r.id !== request.id);
+  return { ...state, requests: [...others, request] };
+}
+
+/** Target groups that still have to answer. */
+export function pendingTargets(request) {
+  return request.targets.filter((t) => !request.approvals[t]);
+}
+
+/** Whether this person may approve or decline the request right now. */
+export function canAnswerRequest(state, request, userId) {
+  if (request.requesterId === userId) return false;
+  if (isAdminId(userId)) return true;
+  const mine = groupForUser(state, userId)?.id;
+  return Boolean(mine) && pendingTargets(request).includes(mine);
+}
+
+/** Whether this person may withdraw the request. */
+export function canWithdrawRequest(state, request, userId) {
+  return isAdminId(userId) || request.requesterId === userId;
+}
+
+/**
+ * Asks for time someone else has. If nobody is actually in the way it just
+ * books, so the same button works either way.
+ */
+export function requestTime(state, { key, groupId, start, end, note = '', mode = 'replace', swapKey = null, actorId }) {
+  const admin = isAdminId(actorId);
+  if (!isValidKey(key)) return fail(state, 'That date is not valid.');
+  const day = resolveDay(state, key);
+  if (!day) return fail(state, 'That date is not valid.');
+  if (day.blocked) return fail(state, 'That day is blocked.');
+  if (day.isPast && !admin) return fail(state, 'That day has already passed.');
+  if (!admin) return fail(state, 'You don\'t have access to do that.');
+  const group = findGroup(state, groupId);
+  if (!group || group.archived) return fail(state, 'That user no longer exists.');
+  if (end - start <= 0) return fail(state, 'The end time has to be after the start time.');
+
+  const current = bookingsOf(state, key);
+  if (conflictsFor(current, { start, end, groupId }).some((c) => c.groupId === groupId)) {
+    return fail(state, 'You already have overlapping time on this day.');
+  }
+
+  const targets = clashGroups(state, key, groupId, start, end);
+  if (targets.length === 0) {
+    return book(state, { key, groupId, start, end, actorId });
+  }
+
+  if (mode === 'swap') {
+    if (!isValidKey(swapKey) || swapKey === key) {
+      return fail(state, 'Pick one of your days to give in exchange.');
+    }
+    const offered = resolveDay(state, swapKey);
+    if (!offered || offered.blocked || offered.isPast || !offered.bookings.some((b) => b.groupId === groupId)) {
+      return fail(state, 'That day is not yours to give.');
+    }
+  }
+
+  const duplicate = state.requests.some(
+    (r) => r.key === key && r.groupId === groupId && r.start < end && start < r.end
+  );
+  if (duplicate) return fail(state, 'You already have a request waiting for that time.');
+
+  const now = new Date().toISOString();
+  const request = {
+    id: newBookingId('r'),
+    key,
+    groupId,
+    requesterId: actorId,
+    start,
+    end,
+    note: String(note || '').trim().slice(0, REQUEST_NOTE_MAX),
+    mode: mode === 'swap' ? 'swap' : 'replace',
+    swapKey: mode === 'swap' ? swapKey : null,
+    targets,
+    approvals: {},
+    createdAt: now,
+    // The request itself counts as the first notification.
+    remindedAt: now,
+  };
+
+  const labels = targets.map((t) => groupLabel(state, t)).join(' and ');
+  const next = logged(
+    withRequest(state, request),
+    actorId,
+    'request',
+    `${group.label} asked ${labels} for ${formatSlot(request)} on ${key}`,
+    { requestId: request.id }
+  );
+  return ok(next, `Request sent to ${labels}.`);
+}
+
+/**
+ * Carries out a request every target has said yes to. If someone new has
+ * since booked part of that time, they are asked too instead of being
+ * overruled, unless `approveAll` is set (the request's time has arrived).
+ */
+function carryOut(state, request, actorId, action, approveAll = false) {
+  const requester = groupLabel(state, request.groupId);
+  const day = resolveDay(state, request.key);
+  const owner = findGroup(state, request.groupId);
+
+  if (!day || day.blocked || !owner || owner.archived) {
+    const next = logged(
+      withoutRequest(state, request.id),
+      actorId,
+      'request-dropped',
+      `${requester}'s request for ${request.key} could not go through`,
+      { requestId: request.id }
+    );
+    return ok(next, 'That request could no longer go through.', 'info');
+  }
+
+  const inTheWay = clashGroups(state, request.key, request.groupId, request.start, request.end);
+  const unasked = inTheWay.filter((t) => !request.approvals[t] && !request.targets.includes(t));
+  if (!approveAll && unasked.length > 0) {
+    const grown = { ...request, targets: [...request.targets, ...unasked] };
+    const labels = unasked.map((t) => groupLabel(state, t)).join(' and ');
+    const next = logged(withRequest(state, grown), actorId, 'request-extend', `${requester}'s request now also needs ${labels}`, {
+      requestId: request.id,
+    });
+    return ok(next, `Approved. Now also waiting on ${labels}.`);
+  }
+
+  const mode = inTheWay.length === 0 ? 'free' : request.mode;
+  const placed = book(withoutRequest(state, request.id), {
+    key: request.key,
+    groupId: request.groupId,
+    start: request.start,
+    end: request.end,
+    actorId: request.requesterId || actorId,
+    mode,
+    acknowledged: true,
+    swapWith: mode === 'swap' ? { key: request.swapKey } : null,
+  });
+  if (!placed.result.ok) {
+    if (!approveAll) return placed;
+    const next = logged(
+      withoutRequest(state, request.id),
+      actorId,
+      'request-dropped',
+      `${requester}'s request for ${request.key} could not go through`,
+      { requestId: request.id }
+    );
+    return ok(next, 'That request could no longer go through.', 'info');
+  }
+
+  const detail =
+    action === 'request-auto'
+      ? `${requester}'s request for ${formatSlot(request)} on ${request.key} was approved automatically`
+      : `${requester}'s request for ${formatSlot(request)} on ${request.key} was approved`;
+  const next = logged(placed.state, actorId, action, detail, { requestId: request.id });
+  return ok(next, `Approved. ${requester} has that time now.`);
+}
+
+export function respondToRequest(state, requestId, approve, actorId) {
+  const request = state.requests.find((r) => r.id === requestId);
+  if (!request) return fail(state, 'That request is no longer waiting.');
+  if (!canAnswerRequest(state, request, actorId)) return fail(state, 'This request is not yours to answer.');
+
+  const admin = isAdminId(actorId);
+  const mine = groupForUser(state, actorId)?.id;
+  const answeringFor = admin && !pendingTargets(request).includes(mine) ? pendingTargets(request) : [mine];
+  const requester = groupLabel(state, request.groupId);
+
+  if (!approve) {
+    const next = logged(
+      withoutRequest(state, request.id),
+      actorId,
+      'request-declined',
+      `${requester}'s request for ${formatSlot(request)} on ${request.key} was declined`,
+      { requestId: request.id }
+    );
+    return ok(next, 'Declined.');
+  }
+
+  const approvals = { ...request.approvals };
+  answeringFor.forEach((t) => {
+    approvals[t] = true;
+  });
+  const updated = { ...request, approvals };
+  const left = pendingTargets(updated);
+  if (left.length > 0) {
+    const labels = left.map((t) => groupLabel(state, t)).join(' and ');
+    const next = logged(withRequest(state, updated), actorId, 'request-approve', `${requester}'s request approved by ${answeringFor.map((t) => groupLabel(state, t)).join(' and ')}`, {
+      requestId: request.id,
+    });
+    return ok(next, `Approved. Still waiting on ${labels}.`);
+  }
+  return carryOut(state, updated, actorId, 'request-approved');
+}
+
+export function cancelRequest(state, requestId, actorId) {
+  const request = state.requests.find((r) => r.id === requestId);
+  if (!request) return fail(state, 'That request is no longer waiting.');
+  if (!canWithdrawRequest(state, request, actorId)) return fail(state, 'That request is not yours.');
+  const next = logged(
+    withoutRequest(state, request.id),
+    actorId,
+    'request-cancelled',
+    `${groupLabel(state, request.groupId)} withdrew the request for ${request.key}`,
+    { requestId: request.id }
+  );
+  return ok(next, 'Request withdrawn.');
+}
+
+/** Minutes from now until a request's start time. Zero or less means due. */
+export function minutesUntil(request, nowKey, nowMinutes) {
+  return daysBetween(nowKey, request.key) * 1440 + request.start - nowMinutes;
+}
+
+/**
+ * Approves every request whose start time has arrived without an answer.
+ * `nowKey` and `nowMinutes` are the household's local date and time.
+ */
+export function autoApproveRequests(state, nowKey, nowMinutes) {
+  let next = state;
+  const outcomes = [];
+  state.requests
+    .filter((r) => minutesUntil(r, nowKey, nowMinutes) <= 0)
+    .forEach((request) => {
+      const live = next.requests.find((r) => r.id === request.id);
+      if (!live) return;
+      const approvals = {};
+      live.targets.forEach((t) => {
+        approvals[t] = true;
+      });
+      const out = carryOut(next, { ...live, approvals }, 'system', 'request-auto', true);
+      const action = out.state.log[0]?.action;
+      outcomes.push({ request: live, outcome: action === 'request-auto' ? 'approved' : 'dropped' });
+      next = out.state;
+    });
+  return { state: next, outcomes };
+}
+
+/** Records when each of these requests last sent a reminder. */
+export function markReminded(state, ids, at) {
+  if (ids.length === 0) return state;
+  const set = new Set(ids);
+  return {
+    ...state,
+    requests: state.requests.map((r) => (set.has(r.id) ? { ...r, remindedAt: at } : r)),
+  };
+}
+
 /**
  * Admin only. Switches the towel badge on or off for one group on one date.
  * Choosing what the rotation would have said anyway drops the override, so
  * the date quietly follows the rotation again.
  */
 export function setTowels(state, key, groupId, on, actorId) {
-  if (!isAdminId(actorId)) return fail(state, 'Only the admin can change towel duty.');
+  if (!isAdminId(actorId)) return fail(state, 'You don\'t have access to do that.');
   if (!isValidKey(key)) return fail(state, 'That date is not valid.');
   if (!findGroup(state, groupId)) return fail(state, 'That user no longer exists.');
 
@@ -560,7 +870,7 @@ function newGroupId(state) {
  * those afterward the same way as for any other group.
  */
 export function createGroup(state, { label, members, color }, actorId) {
-  if (!isAdminId(actorId)) return fail(state, 'Only the admin can create groups.');
+  if (!isAdminId(actorId)) return fail(state, 'You don\'t have access to do that.');
   const name = (label || '').trim();
   if (!name) return fail(state, 'Give the group a name.');
   const ids = [...new Set((members || []).filter((m) => state.users.some((u) => u.id === m)))];
@@ -583,7 +893,7 @@ export function createGroup(state, { label, members, color }, actorId) {
 
 /** Renames a group, or changes its calendar colour, or both. */
 export function updateGroup(state, groupId, patch, actorId) {
-  if (!isAdminId(actorId)) return fail(state, 'Only the admin can edit groups.');
+  if (!isAdminId(actorId)) return fail(state, 'You don\'t have access to do that.');
   const group = findGroup(state, groupId);
   if (!group || group.archived) return fail(state, 'That group no longer exists.');
   const label = patch.label !== undefined ? String(patch.label).trim().slice(0, 40) : group.label;
@@ -596,7 +906,7 @@ export function updateGroup(state, groupId, patch, actorId) {
 
 /** Sets a group's towel duty mode: off, weekly, or alternating A/B. */
 export function setGroupTowels(state, groupId, towels, actorId) {
-  if (!isAdminId(actorId)) return fail(state, 'Only the admin can change towel duty.');
+  if (!isAdminId(actorId)) return fail(state, 'You don\'t have access to do that.');
   if (!isTowelMode(towels)) return fail(state, 'That is not a valid towel setting.');
   const group = findGroup(state, groupId);
   if (!group || group.archived) return fail(state, 'That group no longer exists.');
@@ -612,7 +922,7 @@ export function setGroupTowels(state, groupId, towels, actorId) {
  * groups trade: the other group takes whatever day (or none) this group had.
  */
 export function setGroupDay(state, groupId, dow, actorId) {
-  if (!isAdminId(actorId)) return fail(state, 'Only the admin can change the recurring schedule.');
+  if (!isAdminId(actorId)) return fail(state, 'You don\'t have access to do that.');
   const group = findGroup(state, groupId);
   if (!group || group.archived) return fail(state, 'That group no longer exists.');
   if (dow !== null && (!Number.isInteger(dow) || dow < 0 || dow > 6)) {
@@ -644,7 +954,7 @@ export function setGroupDay(state, groupId, dow, actorId) {
  * were in first. Does not touch any booking already on the calendar.
  */
 export function setUserGroup(state, userId, groupId, actorId) {
-  if (!isAdminId(actorId)) return fail(state, 'Only the admin can move people between groups.');
+  if (!isAdminId(actorId)) return fail(state, 'You don\'t have access to do that.');
   if (!state.users.some((u) => u.id === userId)) return fail(state, 'That user does not exist.');
   const target = groupId ? findGroup(state, groupId) : null;
   if (groupId && (!target || target.archived)) return fail(state, 'That group no longer exists.');
@@ -671,7 +981,7 @@ export function setUserGroup(state, userId, groupId, actorId) {
  * showing its name and colour instead of turning into "Unassigned".
  */
 export function dismantleGroup(state, groupId, actorId) {
-  if (!isAdminId(actorId)) return fail(state, 'Only the admin can dismantle a group.');
+  if (!isAdminId(actorId)) return fail(state, 'You don\'t have access to do that.');
   const group = findGroup(state, groupId);
   if (!group || group.archived) return fail(state, 'That group no longer exists.');
 
@@ -735,7 +1045,7 @@ export function recordSignIn(state, userId) {
  * group, so they don't appear on the calendar until added to one.
  */
 export function createUser(state, { id, firstName, lastName, pin }, actorId) {
-  if (!isAdminId(actorId)) return fail(state, 'Only the admin can add a user.');
+  if (!isAdminId(actorId)) return fail(state, 'You don\'t have access to do that.');
   const username = (id || '').trim().toLowerCase();
   if (!/^[a-z0-9]{3,20}$/.test(username)) {
     return fail(state, 'Usernames are 3 to 20 letters or numbers.');
@@ -770,7 +1080,7 @@ export function createUser(state, { id, firstName, lastName, pin }, actorId) {
  * since neither is stored against a person directly.
  */
 export function deleteUser(state, userId, actorId) {
-  if (!isAdminId(actorId)) return fail(state, 'Only the admin can delete a user.');
+  if (!isAdminId(actorId)) return fail(state, 'You don\'t have access to do that.');
   if (userId === ADMIN_USER) return fail(state, 'The admin account cannot be deleted.');
   const user = state.users.find((u) => u.id === userId);
   if (!user) return fail(state, 'That user does not exist.');

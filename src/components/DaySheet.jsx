@@ -18,10 +18,13 @@ import {
   book,
   editBooking,
   removeBooking,
+  REQUEST_NOTE_MAX,
+  requestTime,
   resetDay,
   setBlocked,
   setTowels,
 } from '../lib/store.js';
+import { RequestRow } from './RequestsPanel.jsx';
 import { haptic } from '../lib/haptics.js';
 
 /** Start and end inputs shared by booking and editing. */
@@ -72,11 +75,15 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
   const myGroup = groupForUser(state, viewer.id);
   const isAdmin = viewer.id === ADMIN_USER;
   const current = useMemo(() => bookingsOf(state, day.key), [state, day.key]);
+  const dayRequests = state.requests.filter((r) => r.key === day.key);
   const canChange = !day.isPast || isAdmin;
 
   const [mode, setMode] = useState('idle'); // idle | allday | slot | edit
   const [slot, setSlot] = useState(() => suggestSlot(current));
   const [acknowledged, setAcknowledged] = useState(false);
+  // The admin can ask for taken time instead of taking it.
+  const [adminAsk, setAdminAsk] = useState(true);
+  const [note, setNote] = useState('');
   // Someone else's booking being removed, waiting on the permission prompt.
   const [removing, setRemoving] = useState(null); // { index, label }
   const [removeAck, setRemoveAck] = useState(false);
@@ -128,6 +135,21 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
   function submit() {
     if (!actingGroupId) {
       push('Your account is not on the calendar yet.', 'error');
+      return;
+    }
+    if (clashes.length > 0 && isAdmin && adminAsk) {
+      run((s) =>
+        requestTime(s, {
+          key: day.key,
+          groupId: actingGroupId,
+          start: incoming.start,
+          end: incoming.end,
+          note,
+          mode: resolution,
+          swapKey: resolution === 'swap' ? swapKey : null,
+          actorId: viewer.id,
+        })
+      );
       return;
     }
     run((s) =>
@@ -210,7 +232,9 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
           <Icon name="check" size={16} />
           {clashes.length === 0
             ? 'Confirm booking'
-            : resolution === 'swap'
+            : isAdmin && adminAsk
+              ? 'Send request'
+              : resolution === 'swap'
               ? 'Confirm swap'
               : 'Take this time'}
         </button>
@@ -323,6 +347,28 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
             <span>I asked {removing.label} and have their permission to remove them.</span>
           </label>
         </div>
+      ) : null}
+
+      {/* ---- Requests waiting on this day ---------------------------------- */}
+      {mode === 'idle' && dayRequests.length > 0 ? (
+        <>
+          <div className="section-head" style={{ marginTop: 6 }}>
+            <h3 className="section-title">Requests</h3>
+          </div>
+          <div className="rows" style={{ marginBottom: 15 }}>
+            {dayRequests.map((r) => (
+              <RequestRow
+                key={r.id}
+                state={state}
+                request={r}
+                viewer={viewer}
+                dispatch={dispatch}
+                push={push}
+                showDate={false}
+              />
+            ))}
+          </div>
+        </>
       ) : null}
 
       {/* ---- Admin: towel duty for everyone on this day -------------------- */}
@@ -487,10 +533,53 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
           <div className="callout">
             <div className="callout__title">This time is taken</div>
             {clashLabels.join(' and ')} {clashLabels.length > 1 ? 'have' : 'has'} this time.
-            {isAdmin
-              ? ' As admin you can take it without asking.'
-              : ' Only continue if you have already asked them and they agreed.'}
+            {isAdmin ? '' : ' Only continue if you have already asked them and they agreed.'}
           </div>
+
+          {isAdmin ? (
+            <div className="field">
+              <span className="field__label">How do you want to get it?</span>
+              <div className="rows">
+                <button
+                  type="button"
+                  className="row pressable"
+                  aria-pressed={adminAsk}
+                  onClick={() => setAdminAsk(true)}
+                >
+                  <Icon name={adminAsk ? 'check' : 'square'} size={17} />
+                  <div className="row__body">
+                    <div className="row__title">Send a request</div>
+                    <div className="row__sub">Nothing changes until they approve</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  className="row pressable"
+                  aria-pressed={!adminAsk}
+                  onClick={() => setAdminAsk(false)}
+                >
+                  <Icon name={!adminAsk ? 'check' : 'square'} size={17} />
+                  <div className="row__body">
+                    <div className="row__title">Take it now</div>
+                    <div className="row__sub">The change happens right away</div>
+                  </div>
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {isAdmin && adminAsk ? (
+            <div className="field">
+              <label className="field__label" htmlFor="request-note">Note (optional)</label>
+              <input
+                id="request-note"
+                className="input"
+                value={note}
+                maxLength={REQUEST_NOTE_MAX}
+                onChange={(e) => setNote(e.target.value)}
+              />
+            </div>
+          ) : null}
 
           <div className="field">
             <span className="field__label">What should happen to their booking?</span>
