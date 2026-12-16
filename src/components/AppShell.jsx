@@ -51,6 +51,7 @@ export default function AppShell({
 
   return (
     <div className="shell">
+      <div className="status-strip" aria-hidden="true" />
       <header className="topbar" data-stuck={stuck}>
         <div className="brand">
           <img className="brand__mark" src={iconUrl} alt="" width="38" height="38" />

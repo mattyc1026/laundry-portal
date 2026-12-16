@@ -19,6 +19,16 @@
 }
 .topbar[data-stuck='true'] { border-bottom-color: var(--border); }
 
+/* A solid strip pinned behind the iPhone status bar. iOS looks for a solid
+   bar fixed to the top of the screen; without one it lays its own frosted
+   blur over the top of home screen apps. */
+.status-strip {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 41;
+  height: var(--safe-t);
+  background: var(--page-bg);
+  pointer-events: none;
+}
+
 .brand { display: flex; align-items: center; gap: 11px; min-width: 0; margin-right: auto; }
 .brand__mark {
   width: 38px; height: 38px; border-radius: 11px; flex-shrink: 0;
