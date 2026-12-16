@@ -43,9 +43,17 @@ test('the admin can send a request instead of taking the time', () => {
   assert.deepEqual(slots(out.state, future(0)), slots(before, future(0)), 'nothing changes yet');
 });
 
-test('only the admin can send requests', () => {
-  const out = requestTime(defaultState(), { key: future(0), groupId: 'scott-starla', start: AM9, end: PM12, actorId: 'scottc' });
-  assert.equal(out.result.ok, false);
+test('anyone can send a request for their own group, not for someone else', () => {
+  const own = requestTime(defaultState(), { key: future(0), groupId: 'scott-starla', start: AM9, end: PM12, actorId: 'scottc' });
+  assert.equal(own.result.ok, true, own.result.message);
+  assert.equal(own.state.requests.length, 1);
+  const other = requestTime(defaultState(), { key: future(0), groupId: 'alyssa-josiah', start: AM9, end: PM12, actorId: 'scottc' });
+  assert.equal(other.result.ok, false);
+});
+
+test('a group member can withdraw their group\'s request', () => {
+  const asked = requestTime(defaultState(), { key: future(0), groupId: 'scott-starla', start: AM9, end: PM12, actorId: 'scottc' }).state;
+  assert.equal(cancelRequest(asked, asked.requests[0].id, 'starlac').result.ok, true);
 });
 
 test('the admin can still take time directly', () => {

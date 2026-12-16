@@ -13,9 +13,9 @@ const FAQ = [
   {
     q: 'The day I want is already taken. Now what?',
     a: [
-      'Ask that person first, in real life. The portal will not message them for you.',
-      'Once they have agreed, tap the day and choose your time. You will be asked to confirm you have their permission, and to choose whether you are replacing their name or swapping one of your own days for it.',
-      'Replacing means they give up that time and get nothing back. Swapping means they take one of your days in exchange.',
+      'Tap the day and choose your time. Instead of booking it, the app sends them a request, and you can add a short note.',
+      'You can ask for the time outright, or offer to swap one of your own days for it. Nothing changes until they approve. If they decline, your request is dropped.',
+      'They get reminders until they answer, more often as the day gets closer. If they never answer, the request is approved automatically when that time arrives.',
     ],
   },
   {

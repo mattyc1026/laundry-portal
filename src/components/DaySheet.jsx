@@ -80,7 +80,6 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
 
   const [mode, setMode] = useState('idle'); // idle | allday | slot | edit
   const [slot, setSlot] = useState(() => suggestSlot(current));
-  const [acknowledged, setAcknowledged] = useState(false);
   // The admin can ask for taken time instead of taking it.
   const [adminAsk, setAdminAsk] = useState(true);
   const [note, setNote] = useState('');
@@ -137,7 +136,7 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
       push('Your account is not on the calendar yet.', 'error');
       return;
     }
-    if (clashes.length > 0 && isAdmin && adminAsk) {
+    if (clashes.length > 0 && (!isAdmin || adminAsk)) {
       run((s) =>
         requestTime(s, {
           key: day.key,
@@ -160,7 +159,6 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
         end: incoming.end,
         actorId: viewer.id,
         mode: clashes.length === 0 ? 'free' : resolution,
-        acknowledged: clashes.length === 0 || isAdmin ? true : acknowledged,
         swapWith: resolution === 'swap' && swapKey ? { key: swapKey } : null,
       })
     );
@@ -216,7 +214,7 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
     Boolean(actingGroupId) &&
     incoming.end > incoming.start &&
     (clashes.length === 0 ||
-      ((acknowledged || isAdmin) && (resolution === 'replace' || (resolution === 'swap' && swapKey))));
+      resolution === 'replace' || (resolution === 'swap' && Boolean(swapKey)));
 
   const editValid = editing && editing.end > editing.start;
   const editedBooking = mode === 'edit' && editing ? day.bookings[editing.index] : null;
@@ -232,7 +230,7 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
           <Icon name="check" size={16} />
           {clashes.length === 0
             ? 'Confirm booking'
-            : isAdmin && adminAsk
+            : !isAdmin || adminAsk
               ? 'Send request'
               : resolution === 'swap'
               ? 'Confirm swap'
@@ -533,7 +531,6 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
           <div className="callout">
             <div className="callout__title">This time is taken</div>
             {clashLabels.join(' and ')} {clashLabels.length > 1 ? 'have' : 'has'} this time.
-            {isAdmin ? '' : ' Only continue if you have already asked them and they agreed.'}
           </div>
 
           {isAdmin ? (
@@ -568,7 +565,7 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
             </div>
           ) : null}
 
-          {isAdmin && adminAsk ? (
+          {!isAdmin || adminAsk ? (
             <div className="field">
               <label className="field__label" htmlFor="request-note">Note (optional)</label>
               <input
@@ -592,7 +589,7 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
               >
                 <Icon name={resolution === 'replace' ? 'check' : 'square'} size={17} />
                 <div className="row__body">
-                  <div className="row__title">Replace their name</div>
+                  <div className="row__title">{!isAdmin || adminAsk ? 'Ask for this time' : 'Replace their name'}</div>
                   <div className="row__sub">
                     They give up this time and get nothing back
                   </div>
@@ -639,18 +636,6 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
             </div>
           ) : null}
 
-          {!isAdmin ? (
-            <label className="check-row">
-              <input
-                type="checkbox"
-                checked={acknowledged}
-                onChange={(e) => setAcknowledged(e.target.checked)}
-              />
-              <span>
-                I have {clashLabels.join(' and ')}&apos;s permission to take this time.
-              </span>
-            </label>
-          ) : null}
         </div>
       ) : null}
 

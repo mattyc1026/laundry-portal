@@ -19,7 +19,7 @@ import { haptic } from '../lib/haptics.js';
 export function RequestRow({ state, request, viewer, dispatch, push, showDate = true }) {
   const answer = canAnswerRequest(state, request, viewer.id);
   const withdraw = canWithdrawRequest(state, request, viewer.id);
-  const fromMe = request.requesterId === viewer.id;
+  const fromMe = request.requesterId === viewer.id || groupForUser(state, viewer.id)?.id === request.groupId;
   const forOther = fromMe && groupForUser(state, viewer.id)?.id !== request.groupId;
   const waiting = pendingTargets(request).map((t) => groupLabel(state, t));
 
@@ -89,9 +89,9 @@ export function RequestRow({ state, request, viewer, dispatch, push, showDate = 
 export default function RequestsPanel({ state, viewer, dispatch, push }) {
   const mine = groupForUser(state, viewer.id)?.id;
   const incoming = state.requests.filter(
-    (r) => mine && r.requesterId !== viewer.id && pendingTargets(r).includes(mine)
+    (r) => mine && r.requesterId !== viewer.id && r.groupId !== mine && pendingTargets(r).includes(mine)
   );
-  const outgoing = state.requests.filter((r) => r.requesterId === viewer.id);
+  const outgoing = state.requests.filter((r) => r.requesterId === viewer.id || (mine && r.groupId === mine));
   if (incoming.length === 0 && outgoing.length === 0) return null;
 
   return (

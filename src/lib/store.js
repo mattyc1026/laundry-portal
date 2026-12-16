@@ -398,14 +398,14 @@ export function userLabel(state, userId) {
  *   'swap'    same as replace, and the displaced group is given the
  *             incoming group's chosen day in exchange
  *
- * `acknowledged` must be true for anything that displaces someone. The UI
- * sets it only after the person confirms they have permission.
+ * Only the admin can displace someone this way; everyone else sends a
+ * request (see requestTime).
  */
 export function isAdminId(actorId) {
   return actorId === ADMIN_USER;
 }
 
-export function book(state, { key, groupId, start, end, actorId, mode = 'free', acknowledged = false, swapWith = null }) {
+export function book(state, { key, groupId, start, end, actorId, mode = 'free', swapWith = null }) {
   // The admin has full control: past days, anyone's time, no permission step.
   const admin = isAdminId(actorId);
   if (!isValidKey(key)) return fail(state, 'That date is not valid.');
@@ -420,8 +420,10 @@ export function book(state, { key, groupId, start, end, actorId, mode = 'free', 
   const incoming = { id: newBookingId(), groupId, start, end, note: '' };
   const clashes = conflictsFor(current, incoming);
 
-  if (clashes.length > 0 && !acknowledged && !admin) {
-    return fail(state, 'Confirm you have their permission before taking this time.');
+  // Taking someone else's time goes through a request; only the admin can
+  // choose to take it outright.
+  if (!admin && clashes.some((c) => c.groupId !== groupId)) {
+    return fail(state, 'That time is taken. Send them a request instead.');
   }
   if (!admin && clashes.some((c) => c.groupId === groupId)) {
     return fail(state, 'That group already has overlapping time on this day.');
@@ -526,8 +528,8 @@ export function editBooking(state, key, bookingId, patch, actorId) {
 }
 
 /* ---- Requests ------------------------------------------------------------
-   The admin can ask for time someone already has instead of taking it.
-   Every group whose time it overlaps has to approve; any one of them
+   Time someone already has is asked for, not taken; only the admin can
+   choose to take it outright instead. Every group whose time it overlaps has to approve; any one of them
    declining ends it. A request nobody answers is approved automatically
    once its start time arrives.
    ---------------------------------------------------------------------- */
@@ -561,7 +563,9 @@ export function canAnswerRequest(state, request, userId) {
 
 /** Whether this person may withdraw the request. */
 export function canWithdrawRequest(state, request, userId) {
-  return isAdminId(userId) || request.requesterId === userId;
+  return (
+    isAdminId(userId) || request.requesterId === userId || groupForUser(state, userId)?.id === request.groupId
+  );
 }
 
 /**
@@ -575,9 +579,11 @@ export function requestTime(state, { key, groupId, start, end, note = '', mode =
   if (!day) return fail(state, 'That date is not valid.');
   if (day.blocked) return fail(state, 'That day is blocked.');
   if (day.isPast && !admin) return fail(state, 'That day has already passed.');
-  if (!admin) return fail(state, 'You don\'t have access to do that.');
   const group = findGroup(state, groupId);
   if (!group || group.archived) return fail(state, 'That user no longer exists.');
+  if (!admin && groupForUser(state, actorId)?.id !== groupId) {
+    return fail(state, 'You can only ask for time for yourself.');
+  }
   if (end - start <= 0) return fail(state, 'The end time has to be after the start time.');
 
   const current = bookingsOf(state, key);
@@ -674,7 +680,6 @@ function carryOut(state, request, actorId, action, approveAll = false) {
     end: request.end,
     actorId: request.requesterId || actorId,
     mode,
-    acknowledged: true,
     swapWith: mode === 'swap' ? { key: request.swapKey } : null,
   });
   if (!placed.result.ok) {
