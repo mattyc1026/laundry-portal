@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AppShell from './components/AppShell.jsx';
 import SettingsSheet from './components/SettingsSheet.jsx';
 import TowelBanner from './components/TowelBanner.jsx';
-import RequestsPanel from './components/RequestsPanel.jsx';
 import WelcomeTip from './components/WelcomeTip.jsx';
 import ThemeFx from './components/ThemeFx.jsx';
 import AuthScreen from './screens/AuthScreen.jsx';
@@ -234,7 +233,6 @@ export default function App() {
             {!bannerHidden ? (
               <TowelBanner towel={towel} onDismiss={() => setBannerHidden(true)} />
             ) : null}
-            <RequestsPanel state={state} viewer={viewer} dispatch={dispatch} push={push} />
             <CalendarScreen state={state} viewer={viewer} dispatch={dispatch} push={push} />
           </>
         ) : null}

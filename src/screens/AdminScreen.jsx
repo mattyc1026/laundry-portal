@@ -52,14 +52,6 @@ const ACTION_LABEL = {
   signin: 'Signed in',
   'pin-reset': 'Reset a PIN',
   'clear-log': 'Cleared history',
-  'request': 'Sent a time request',
-  'request-approve': 'Approved part of a request',
-  'request-approved': 'Approved a request',
-  'request-declined': 'Declined a request',
-  'request-cancelled': 'Withdrew a request',
-  'request-extend': 'Request widened',
-  'request-auto': 'Request auto-approved',
-  'request-dropped': 'Request dropped',
   'user-create': 'Added a user',
   'user-delete': 'Deleted a user',
   'towels-on': 'Turned towels on',
@@ -163,7 +155,7 @@ export default function AdminScreen({ state, viewer, dispatch, push }) {
                   <span className="logline__dot" />
                   <div className="logline__body">
                     <div className="logline__top">
-                      <strong>{entry.actorId === 'system' ? 'Automatic' : userLabel(state, entry.actorId)}</strong>{' '}
+                      <strong>{userLabel(state, entry.actorId)}</strong>{' '}
                       {(ACTION_LABEL[entry.action] || entry.action).toLowerCase()}
                     </div>
                     <div className="logline__meta">

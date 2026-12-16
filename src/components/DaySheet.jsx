@@ -18,14 +18,11 @@ import {
   book,
   editBooking,
   removeBooking,
-  REQUEST_NOTE_MAX,
-  requestTime,
   resetDay,
   setBlocked,
   setTowels,
 } from '../lib/store.js';
 import { haptic } from '../lib/haptics.js';
-import { RequestRow } from './RequestsPanel.jsx';
 
 /** Start and end inputs shared by booking and editing. */
 function TimeFields({ value, onChange, idPrefix }) {
@@ -75,12 +72,14 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
   const myGroup = groupForUser(state, viewer.id);
   const isAdmin = viewer.id === ADMIN_USER;
   const current = useMemo(() => bookingsOf(state, day.key), [state, day.key]);
-  const dayRequests = state.requests.filter((r) => r.key === day.key);
   const canChange = !day.isPast || isAdmin;
 
   const [mode, setMode] = useState('idle'); // idle | allday | slot | edit
   const [slot, setSlot] = useState(() => suggestSlot(current));
-  const [note, setNote] = useState('');
+  const [acknowledged, setAcknowledged] = useState(false);
+  // Someone else's booking being removed, waiting on the permission prompt.
+  const [removing, setRemoving] = useState(null); // { index, label }
+  const [removeAck, setRemoveAck] = useState(false);
   const [resolution, setResolution] = useState('replace'); // replace | swap
   const [swapKey, setSwapKey] = useState('');
   // The admin can book on behalf of anyone. Everyone else books as themselves.
@@ -131,22 +130,6 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
       push('Your account is not on the calendar yet.', 'error');
       return;
     }
-    // Anyone but the admin asks the people in the way instead of taking it.
-    if (clashes.length > 0 && !isAdmin) {
-      run((s) =>
-        requestTime(s, {
-          key: day.key,
-          groupId: actingGroupId,
-          start: incoming.start,
-          end: incoming.end,
-          note,
-          mode: resolution,
-          swapKey: resolution === 'swap' ? swapKey : null,
-          actorId: viewer.id,
-        })
-      );
-      return;
-    }
     run((s) =>
       book(s, {
         key: day.key,
@@ -155,6 +138,7 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
         end: incoming.end,
         actorId: viewer.id,
         mode: clashes.length === 0 ? 'free' : resolution,
+        acknowledged: clashes.length === 0 || isAdmin ? true : acknowledged,
         swapWith: resolution === 'swap' && swapKey ? { key: swapKey } : null,
       })
     );
@@ -187,19 +171,30 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
     });
   }
 
-  function removeAt(index) {
+  function removeAt(index, confirmed = false) {
+    const target = day.bookings[index];
+    if (!target) return;
+    const own = target.groupId === myGroup?.id;
+    if (!isAdmin && !own && !confirmed) {
+      setRemoving({ index, label: target.label });
+      setRemoveAck(false);
+      setMode('remove');
+      return;
+    }
     run((s) => {
       const live = bookingsOf(s, day.key)[index];
       if (!live) return { state: s, result: { ok: false, message: 'That booking is gone.', type: 'error' } };
-      return removeBooking(s, day.key, live.id, viewer.id);
-    }, mode === 'edit');
+      return removeBooking(s, day.key, live.id, viewer.id, confirmed);
+    }, mode === 'edit' || mode === 'remove');
   }
+
 
   const canSubmit =
     (mode === 'allday' || mode === 'slot') &&
     Boolean(actingGroupId) &&
     incoming.end > incoming.start &&
-    (clashes.length === 0 || resolution === 'replace' || (resolution === 'swap' && Boolean(swapKey)));
+    (clashes.length === 0 ||
+      ((acknowledged || isAdmin) && (resolution === 'replace' || (resolution === 'swap' && swapKey))));
 
   const editValid = editing && editing.end > editing.start;
   const editedBooking = mode === 'edit' && editing ? day.bookings[editing.index] : null;
@@ -215,11 +210,26 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
           <Icon name="check" size={16} />
           {clashes.length === 0
             ? 'Confirm booking'
-            : !isAdmin
-              ? 'Send request'
-              : resolution === 'swap'
-                ? 'Confirm swap'
-                : 'Take this time'}
+            : resolution === 'swap'
+              ? 'Confirm swap'
+              : 'Take this time'}
+        </button>
+      </>
+    );
+  } else if (mode === 'remove' && removing) {
+    footer = (
+      <>
+        <button type="button" className="btn btn--secondary pressable" onClick={() => setMode('idle')}>
+          Back
+        </button>
+        <button
+          type="button"
+          className="btn btn--danger pressable"
+          disabled={!removeAck}
+          onClick={() => removeAt(removing.index, true)}
+        >
+          <Icon name="trash" size={16} />
+          Remove {removing.label}
         </button>
       </>
     );
@@ -285,7 +295,7 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
                   <Icon name="pencil" size={13} strokeWidth={2.2} />
                 </button>
               ) : null}
-              {canChange && (isAdmin || b.groupId === myGroup?.id) ? (
+              {canChange ? (
                 <button
                   type="button"
                   className="iconbtn pressable"
@@ -301,26 +311,18 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
         </div>
       ) : null}
 
-      {/* ---- Requests waiting on this day ---------------------------------- */}
-      {mode === 'idle' && dayRequests.length > 0 ? (
-        <>
-          <div className="section-head" style={{ marginTop: 6 }}>
-            <h3 className="section-title">Requests</h3>
+      {/* ---- Removing someone else: permission prompt -------------------- */}
+      {mode === 'remove' && removing ? (
+        <div className="sheet__stack" style={{ marginBottom: 15 }}>
+          <div className="callout">
+            <div className="callout__title">Remove {removing.label}?</div>
+            {removing.label} will be taken off this day.
           </div>
-          <div className="rows" style={{ marginBottom: 15 }}>
-            {dayRequests.map((r) => (
-              <RequestRow
-                key={r.id}
-                state={state}
-                request={r}
-                viewer={viewer}
-                dispatch={dispatch}
-                push={push}
-                showDate={false}
-              />
-            ))}
-          </div>
-        </>
+          <label className="check-row">
+            <input type="checkbox" checked={removeAck} onChange={(e) => setRemoveAck(e.target.checked)} />
+            <span>I asked {removing.label} and have their permission to remove them.</span>
+          </label>
+        </div>
       ) : null}
 
       {/* ---- Admin: towel duty for everyone on this day -------------------- */}
@@ -485,7 +487,9 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
           <div className="callout">
             <div className="callout__title">This time is taken</div>
             {clashLabels.join(' and ')} {clashLabels.length > 1 ? 'have' : 'has'} this time.
-            {isAdmin ? ' As admin you can take it without asking.' : ''}
+            {isAdmin
+              ? ' As admin you can take it without asking.'
+              : ' Only continue if you have already asked them and they agreed.'}
           </div>
 
           <div className="field">
@@ -499,7 +503,7 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
               >
                 <Icon name={resolution === 'replace' ? 'check' : 'square'} size={17} />
                 <div className="row__body">
-                  <div className="row__title">{isAdmin ? 'Replace their name' : 'Ask for this time'}</div>
+                  <div className="row__title">Replace their name</div>
                   <div className="row__sub">
                     They give up this time and get nothing back
                   </div>
@@ -547,16 +551,16 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
           ) : null}
 
           {!isAdmin ? (
-            <div className="field">
-              <label className="field__label" htmlFor="request-note">Note (optional)</label>
+            <label className="check-row">
               <input
-                id="request-note"
-                className="input"
-                value={note}
-                maxLength={REQUEST_NOTE_MAX}
-                onChange={(e) => setNote(e.target.value)}
+                type="checkbox"
+                checked={acknowledged}
+                onChange={(e) => setAcknowledged(e.target.checked)}
               />
-            </div>
+              <span>
+                I have {clashLabels.join(' and ')}&apos;s permission to take this time.
+              </span>
+            </label>
           ) : null}
         </div>
       ) : null}

@@ -42,18 +42,20 @@ test('nothing is sent when nothing changed', () => {
   assert.deepEqual(notes(state, state, 'matthewc'), []);
 });
 
-test('the admin taking another group\'s time tells that group', () => {
+test('taking another group\'s time tells that group, and not the person who took it', () => {
   const monday = future(1);
   const first = book(defaultState(), { key: monday, groupId: 'malakai', start: AM9, end: PM12, actorId: 'malakail' }).state;
   const taken = book(first, {
     key: monday, groupId: 'scott-starla', start: AM9, end: PM12,
-    actorId: 'matthewc', mode: 'replace',
+    actorId: 'scottc', mode: 'replace', acknowledged: true,
   });
   assert.equal(taken.result.ok, true);
 
-  const out = notes(first, taken.state, 'matthewc');
+  const out = notes(first, taken.state, 'scottc');
   assert.equal(forUser(out, 'malakail').length, 1);
-  assert.match(forUser(out, 'malakail')[0].body, /Matthew took your/);
+  assert.match(forUser(out, 'malakail')[0].body, /Scott took your/);
+  assert.equal(forUser(out, 'scottc').length, 0);
+  assert.equal(forUser(out, 'starlac').length, 0, 'the taker\'s own group is not told it gained time');
 });
 
 test('the admin removing someone\'s booking tells them', () => {

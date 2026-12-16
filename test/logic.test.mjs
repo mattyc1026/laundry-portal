@@ -184,15 +184,15 @@ test('towel badges land on the right bookings', () => {
 
 /* ---- booking flow -------------------------------------------------------- */
 
-test('nobody but the admin can book over someone else directly', () => {
+test('taking occupied time requires acknowledgement', () => {
   const state = defaultState();
   const sunday = future(0);
   const attempt = book(state, {
     key: sunday, groupId: 'matthew-michael', start: PM12, end: PM3,
-    actorId: 'miker', mode: 'replace',
+    actorId: 'miker', mode: 'replace', acknowledged: false,
   });
   assert.equal(attempt.result.ok, false);
-  assert.match(attempt.result.message, /request/i);
+  assert.match(attempt.result.message, /permission/i);
 });
 
 test('replacing splits the existing booking around the new one', () => {
@@ -769,4 +769,16 @@ test('the admin can still switch towels on by hand for a non-default date', () =
   state = setTowels(state, monday, 'malakai', true, 'matthewc').state;
   const booked = resolveDay(state, monday).bookings.find((b) => b.groupId === 'malakai');
   assert.equal(booked.towels, true);
+});
+
+test('removing someone else needs their permission confirmed, removing yourself does not', () => {
+  const sunday = future(0); // malakai's recurring day
+  const state = defaultState();
+  const id = resolveDay(state, sunday).bookings[0].id;
+  const unconfirmed = removeBooking(state, sunday, id, 'scottc');
+  assert.equal(unconfirmed.result.ok, false);
+  assert.match(unconfirmed.result.message, /permission/i);
+  assert.equal(removeBooking(state, sunday, id, 'scottc', true).result.ok, true);
+  assert.equal(removeBooking(state, sunday, id, 'malakail').result.ok, true);
+  assert.equal(removeBooking(state, sunday, id, 'matthewc').result.ok, true);
 });
