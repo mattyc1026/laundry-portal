@@ -139,10 +139,11 @@ export default function App() {
     [state, viewer]
   );
 
-  const towel = useMemo(
-    () => (viewer ? nextTowelDay(state, viewer.id) : null),
-    [state, viewer]
-  );
+  // The towel banner only shows on the day the viewer actually has towel duty.
+  const towel = useMemo(() => {
+    const next = viewer ? nextTowelDay(state, viewer.id) : null;
+    return next && next.day.key === todayKey() ? next : null;
+  }, [state, viewer]);
 
   /**
    * The single mutation point. Mutators are pure, so the result is available
