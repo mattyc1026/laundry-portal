@@ -17,7 +17,9 @@
    active theme, and it freezes when motion is reduced.
    ========================================================================== */
 
-const FRAME_MS = 1000 / 30;
+// The colours drift slowly, so 12 updates a second looks the same as 30 and
+// repaints every surface far less often.
+const FRAME_MS = 1000 / 12;
 const COUNT = 5;
 
 let rafId = 0;

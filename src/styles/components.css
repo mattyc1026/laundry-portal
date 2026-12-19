@@ -107,9 +107,13 @@
   text-transform: uppercase; color: var(--text-faint);
 }
 
+/* Cards and calendar weeks do not blur what is behind them: over a moving
+   theme background that blur is redone every frame for every card, which
+   is what slowed the animated themes down. Those themes use slightly more
+   solid cards instead (see themes.css). */
 .card {
   background: var(--bg-card); border: 1px solid var(--border);
-  border-radius: var(--r-lg); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  border-radius: var(--r-lg);
 }
 .card--pad { padding: 18px; }
 
@@ -335,7 +339,6 @@ button.row:hover { background: var(--bg-elevated); }
   border-radius: var(--r-xl); overflow: hidden;
   background: var(--bg-card); border: 1px solid var(--border);
   box-shadow: var(--shadow-md);
-  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
   animation: rise-in var(--dur-slow) var(--ease-out) both;
 }
 .week__head {
