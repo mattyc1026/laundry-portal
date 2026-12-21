@@ -736,11 +736,11 @@
 :root[data-theme='terminal'] .segmented,
 :root[data-theme='terminal'] .stat {
   background: #000; border: 1px solid var(--border2);
-  box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
+  box-shadow: none; backdrop-filter: none;
 }
 :root[data-theme='terminal'] .sheet { border: 2px double var(--accent); }
 :root[data-theme='terminal'] .topbar,
-:root[data-theme='terminal'] .tabbar { background: #000; backdrop-filter: none; -webkit-backdrop-filter: none; }
+:root[data-theme='terminal'] .tabbar { background: #000; backdrop-filter: none; }
 :root[data-theme='terminal'] .topbar { border-bottom: 1px dashed var(--border2); }
 :root[data-theme='terminal'] .btn--primary,
 :root[data-theme='terminal'] .segmented__thumb,
@@ -793,11 +793,11 @@
 :root[data-theme='macintosh'] .segmented,
 :root[data-theme='macintosh'] .chip {
   background: #fff; border: 1px solid #000; box-shadow: 2px 2px 0 #000;
-  backdrop-filter: none; -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 :root[data-theme='macintosh'] .sheet {
   background: #fff; border: 1px solid #000; box-shadow: 3px 3px 0 #000;
-  backdrop-filter: none; -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 /* Pinstriped title bars, the title sitting in a white box. */
 :root[data-theme='macintosh'] .sheet__head,
@@ -815,9 +815,9 @@
 }
 :root[data-theme='macintosh'] .sheet__close { background: #fff; border: 1px solid #000; border-radius: 0; color: #000; }
 :root[data-theme='macintosh'] .topbar {
-  background: #fff; border-bottom: 1px solid #000; backdrop-filter: none; -webkit-backdrop-filter: none;
+  background: #fff; border-bottom: 1px solid #000; backdrop-filter: none;
 }
-:root[data-theme='macintosh'] .tabbar { background: #fff; border-top: 1px solid #000; backdrop-filter: none; -webkit-backdrop-filter: none; }
+:root[data-theme='macintosh'] .tabbar { background: #fff; border-top: 1px solid #000; backdrop-filter: none; }
 :root[data-theme='macintosh'] .tabbar__item { color: #000; }
 :root[data-theme='macintosh'] .tabbar__item[aria-current='page'] { background: #000; color: #fff; border-radius: 0; }
 :root[data-theme='macintosh'] .page-title {
@@ -984,5 +984,5 @@
    behind them. Its background barely moves, so this stays cheap. */
 :root[data-theme='transparent'] .card,
 :root[data-theme='transparent'] .week {
-  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
 }
