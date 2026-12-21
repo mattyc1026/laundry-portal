@@ -1,7 +1,7 @@
 /* ==========================================================================
    Theme motion
 
-   Multicolor is the one theme whose colours are alive. A small loop rolls a
+   Multicolor, dark and light, is the theme whose colours are alive. A small loop rolls a
    five colour palette around the colour wheel, each colour slowly fading
    into the next, while the whole palette "breathes": saturation and
    lightness swell and settle like a slow breath.
@@ -76,8 +76,20 @@ function reduced(root) {
   }
 }
 
+/** Deepens a colour until it reads as text on white, keeping its hue. */
+function inkOf(h, s) {
+  let rgb = hslToRgb(h, s, 48);
+  for (let l = 46; l > 12; l -= 2) {
+    const [r, g, b] = rgb.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+    if (1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05) >= 4.6) break;
+    rgb = hslToRgb(h, s, l);
+  }
+  return rgb;
+}
+
 function paint(root, dt) {
   const f = flow;
+  const onWhite = root.dataset.theme === 'multicolor-light';
   const ease = Math.min(1, dt / 900);
 
   f.speed += (f.targetSpeed - f.speed) * ease * 1.6;
@@ -102,13 +114,17 @@ function paint(root, dt) {
   const colours = f.offsets.map((o) => hslToRgb(f.base + o, sat, light));
   const style = root.style;
   colours.forEach((rgb, i) => style.setProperty(`--mc-${i + 1}`, hex(rgb)));
-  const [a, b, c, d, e] = colours;
+  // Accents colour text and icons, so on white they use the deeper version.
+  const inks = onWhite ? f.offsets.map((o) => inkOf(f.base + o, sat)) : colours;
+  if (onWhite) inks.forEach((rgb, i) => style.setProperty(`--mc-ink-${i + 1}`, hex(rgb)));
+  const lift = (i) => hex(onWhite ? inks[i] : hslToRgb(f.base + f.offsets[i], sat, light + 14));
+  const [a, b, c, d, e] = inks;
   style.setProperty('--accent', hex(a));
   style.setProperty('--accent-rgb', a.join(','));
-  style.setProperty('--accent-light', hex(hslToRgb(f.base + f.offsets[0], sat, light + 14)));
+  style.setProperty('--accent-light', lift(0));
   style.setProperty('--accent2', hex(b));
   style.setProperty('--accent2-rgb', b.join(','));
-  style.setProperty('--accent2-light', hex(hslToRgb(f.base + f.offsets[1], sat, light + 14)));
+  style.setProperty('--accent2-light', lift(1));
   style.setProperty('--day1', hex(a));
   style.setProperty('--day2', hex(b));
   style.setProperty('--day3', hex(c));
@@ -153,7 +169,7 @@ export function stopThemeMotion() {
 /** Starts the loop for themes that move in JavaScript, stops it otherwise. */
 export function startThemeMotion(id) {
   stopThemeMotion();
-  if (id !== 'multicolor') return;
+  if (id !== 'multicolor' && id !== 'multicolor-light') return;
   if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') return;
 
   const root = document.documentElement;

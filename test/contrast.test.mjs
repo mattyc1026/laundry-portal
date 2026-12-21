@@ -86,3 +86,17 @@ test('the derived colours are set for all 27 themes', () => {
       .forEach((k) => assert.ok(props.get(k), `${id} is missing ${k}`));
   });
 });
+
+test('every theme has clearly defined borders', () => {
+  const failures = [];
+  Object.keys(THEMES).forEach((id) => {
+    const props = fakeDom();
+    applyTheme(id);
+    const card = THEMES[id].vars['--bg-card'];
+    const border = props.get('--border');
+    if (!toRgb(border) || !toRgb(card)) return;
+    const r = ratio(border, card);
+    if (r < 2.5) failures.push(`${id} ${r.toFixed(2)}`);
+  });
+  assert.deepEqual(failures, [], `faint: ${failures.join(', ')}`);
+});

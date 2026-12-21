@@ -123,7 +123,7 @@ export default function SettingsSheet({ state, viewer, dispatch, push, onClose }
   const s = state.settings;
 
   const group = groupForUser(state, viewer.id);
-  // Text size, contrast and theme are personal. Towel rotation changes the
+  // Text size, motion and theme are personal. Towel rotation changes the
   // schedule for everyone, so it stays with the admin.
   const isAdmin = viewer.id === ADMIN_USER;
 
@@ -212,18 +212,6 @@ export default function SettingsSheet({ state, viewer, dispatch, push, onClose }
           </div>
 
           <div className="rows">
-            <div className="row">
-              <Icon name="contrast" size={17} />
-              <div className="row__body">
-                <div className="row__title">High contrast</div>
-                <div className="row__sub">Stronger borders and brighter text</div>
-              </div>
-              <Switch
-                checked={s.highContrast}
-                label="High contrast"
-                onChange={(v) => set({ highContrast: v })}
-              />
-            </div>
             <div className="row">
               <Icon name="sparkle" size={17} />
               <div className="row__body">

@@ -9,7 +9,7 @@
    rendered once in App and hidden unless a theme switches them on. They sit
    behind all content and never take a tap.
 
-   Reduced motion freezes all of it (see base.css). High contrast hides it.
+   Reduced motion freezes all of it (see base.css).
    ========================================================================== */
 
 .fx {
@@ -17,7 +17,6 @@
   pointer-events: none; overflow: hidden;
 }
 .fx__l { position: absolute; display: none; will-change: transform, opacity; }
-:root[data-contrast='high'] .fx { display: none; }
 
 /* A top layer for screen effects like scanlines. Never takes a tap. */
 #root::after {
@@ -155,15 +154,22 @@
    The colours come from lib/theme-motion.js.
    ========================================================================== */
 
-:root[data-theme='multicolor'] {
+:root[data-theme^='multicolor'] {
   --mc-1: #ff4d8f; --mc-2: #ffb84d; --mc-3: #a8ff4d; --mc-4: #4dd6ff; --mc-5: #b04dff;
   --mc-angle: 135deg; --mc-x: 0%; --mc-y: 0%; --mc-breath: 0.5;
   --mc-field: linear-gradient(var(--mc-angle), var(--mc-1), var(--mc-2), var(--mc-3), var(--mc-4), var(--mc-5), var(--mc-1));
+  --mc-ink-field: var(--mc-field);
 }
-:root[data-theme='multicolor'] body::after { display: none; }
+/* On white the same colours are too pale to read as text, so titles use a
+   deeper version of the field. */
+:root[data-theme='multicolor-light'] {
+  --mc-ink-1: #c2185b; --mc-ink-2: #a65a00; --mc-ink-3: #3f7a12; --mc-ink-4: #0277bd; --mc-ink-5: #7b1fa2;
+  --mc-ink-field: linear-gradient(var(--mc-angle), var(--mc-ink-1), var(--mc-ink-2), var(--mc-ink-3), var(--mc-ink-4), var(--mc-ink-5), var(--mc-ink-1));
+}
+:root[data-theme^='multicolor'] body::after { display: none; }
 
 /* The big soft wash behind everything. */
-:root[data-theme='multicolor'] .fx__1 {
+:root[data-theme^='multicolor'] .fx__1 {
   display: block; inset: -20%;
   background:
     radial-gradient(38% 34% at 20% 22%, color-mix(in srgb, var(--mc-1) 60%, transparent), transparent 70%),
@@ -178,18 +184,18 @@
 
 /* Every surface shows its slice of the same moving field in its border,
    so the colours can be seen travelling from card to card. */
-:root[data-theme='multicolor'] .card,
-:root[data-theme='multicolor'] .week,
-:root[data-theme='multicolor'] .rows,
-:root[data-theme='multicolor'] .auth__card,
-:root[data-theme='multicolor'] .segmented,
-:root[data-theme='multicolor'] .sheet,
-:root[data-theme='multicolor'] .iconbtn,
-:root[data-theme='multicolor'] .btn--secondary,
-:root[data-theme='multicolor'] .input,
-:root[data-theme='multicolor'] .select,
-:root[data-theme='multicolor'] .stat,
-:root[data-theme='multicolor'] .chip {
+:root[data-theme^='multicolor'] .card,
+:root[data-theme^='multicolor'] .week,
+:root[data-theme^='multicolor'] .rows,
+:root[data-theme^='multicolor'] .auth__card,
+:root[data-theme^='multicolor'] .segmented,
+:root[data-theme^='multicolor'] .sheet,
+:root[data-theme^='multicolor'] .iconbtn,
+:root[data-theme^='multicolor'] .btn--secondary,
+:root[data-theme^='multicolor'] .input,
+:root[data-theme^='multicolor'] .select,
+:root[data-theme^='multicolor'] .stat,
+:root[data-theme^='multicolor'] .chip {
   border: 2px solid transparent;
   background:
     linear-gradient(color-mix(in srgb, var(--bg-card) 88%, transparent), color-mix(in srgb, var(--bg-card) 88%, transparent)) padding-box,
@@ -199,38 +205,38 @@
   background-attachment: scroll, fixed;
   box-shadow: 0 0 calc(10px + var(--mc-breath) * 22px) -6px rgba(var(--accent-rgb), 0.8);
 }
-:root[data-theme='multicolor'] .select {
+:root[data-theme^='multicolor'] .select {
   background:
     linear-gradient(45deg, transparent 50%, currentColor 50%) calc(100% - 20px) calc(50% + 2px) / 5px 5px no-repeat padding-box,
     linear-gradient(135deg, currentColor 50%, transparent 50%) calc(100% - 15px) calc(50% + 2px) / 5px 5px no-repeat padding-box,
     linear-gradient(var(--bg-input), var(--bg-input)) padding-box,
     var(--mc-field) var(--mc-x) var(--mc-y) / 110vmax 110vmax fixed border-box;
 }
-:root[data-theme='multicolor'] .btn--primary,
-:root[data-theme='multicolor'] .segmented__thumb,
-:root[data-theme='multicolor'] .topnav__item[aria-current='page'],
-:root[data-theme='multicolor'] .banner,
-:root[data-theme='multicolor'] .switch[aria-checked='true'] {
+:root[data-theme^='multicolor'] .btn--primary,
+:root[data-theme^='multicolor'] .segmented__thumb,
+:root[data-theme^='multicolor'] .topnav__item[aria-current='page'],
+:root[data-theme^='multicolor'] .banner,
+:root[data-theme^='multicolor'] .switch[aria-checked='true'] {
   background: var(--mc-field);
   background-size: 110vmax 110vmax;
   background-position: var(--mc-x) var(--mc-y);
   background-attachment: fixed;
 }
-:root[data-theme='multicolor'] .page-title,
-:root[data-theme='multicolor'] .auth__title,
-:root[data-theme='multicolor'] .brand__title {
-  background: var(--mc-field);
+:root[data-theme^='multicolor'] .page-title,
+:root[data-theme^='multicolor'] .auth__title,
+:root[data-theme^='multicolor'] .brand__title {
+  background: var(--mc-ink-field);
   background-size: 110vmax 110vmax;
   background-position: var(--mc-x) var(--mc-y);
   background-attachment: fixed;
   -webkit-background-clip: text; background-clip: text;
   color: transparent;
 }
-:root[data-theme='multicolor'] .bkg { --slot-color: var(--mc-1); }
-:root[data-theme='multicolor'] .week:nth-child(5n+2) .bkg { --slot-color: var(--mc-2); }
-:root[data-theme='multicolor'] .week:nth-child(5n+3) .bkg { --slot-color: var(--mc-3); }
-:root[data-theme='multicolor'] .week:nth-child(5n+4) .bkg { --slot-color: var(--mc-4); }
-:root[data-theme='multicolor'] .week:nth-child(5n+5) .bkg { --slot-color: var(--mc-5); }
+:root[data-theme^='multicolor'] .bkg { --slot-color: var(--mc-1); }
+:root[data-theme^='multicolor'] .week:nth-child(5n+2) .bkg { --slot-color: var(--mc-2); }
+:root[data-theme^='multicolor'] .week:nth-child(5n+3) .bkg { --slot-color: var(--mc-3); }
+:root[data-theme^='multicolor'] .week:nth-child(5n+4) .bkg { --slot-color: var(--mc-4); }
+:root[data-theme^='multicolor'] .week:nth-child(5n+5) .bkg { --slot-color: var(--mc-5); }
 
 /* The burst of colour where the screen is touched. */
 .mc-burst {
@@ -317,7 +323,7 @@
 :root[data-theme='ocean'] .rows,
 :root[data-theme='ocean'] .auth__card {
   background: rgba(6, 36, 58, 0.88);
-  border-color: rgba(62, 230, 208, 0.28);
+  border-color: rgba(62, 230, 208, 0.6);
   box-shadow: 0 12px 40px -14px rgba(0, 10, 20, 0.9), inset 0 1px 0 rgba(170, 245, 255, 0.12);
 }
 :root[data-theme='ocean'] .sheet { background: rgba(8, 44, 70, 0.9); }
@@ -396,7 +402,7 @@
 :root[data-theme='sunset'] .rows,
 :root[data-theme='sunset'] .auth__card {
   background: rgba(42, 18, 56, 0.88);
-  border-color: rgba(255, 170, 120, 0.3);
+  border-color: rgba(255, 170, 120, 0.6);
   box-shadow: 0 16px 44px -18px rgba(20, 0, 30, 0.9), inset 0 1px 0 rgba(255, 210, 160, 0.14);
 }
 :root[data-theme='sunset'] .sheet { background: rgba(52, 22, 70, 0.92); }
@@ -564,7 +570,7 @@
 :root[data-theme='aurora'] .rows,
 :root[data-theme='aurora'] .auth__card {
   background: rgba(7, 26, 42, 0.84);
-  border-color: rgba(61, 255, 168, 0.28);
+  border-color: rgba(61, 255, 168, 0.55);
 }
 :root[data-theme='aurora'] .sheet { background: rgba(10, 34, 54, 0.9); }
 :root[data-theme='aurora'] .page-title,
@@ -846,7 +852,7 @@
 :root[data-theme='macintosh'] .banner__icon { background: #000; color: #fff; animation: none; border-radius: 0; }
 :root[data-theme='macintosh'] .daycell--today .daycell__num { background: #000; color: #fff; padding: 0 3px; }
 :root[data-theme='macintosh'] .brand__mark,
-:root[data-theme='macintosh'] .auth__mark { filter: grayscale(1) contrast(4); image-rendering: pixelated; border-radius: 0; }
+:root[data-theme='macintosh'] .auth__mark { filter: grayscale(1) brightness(0.72) contrast(2.4); image-rendering: pixelated; border-radius: 0; }
 :root[data-theme='macintosh'] ::selection { background: #000; color: #fff; }
 :root[data-theme='macintosh'] .towel-badge { border-radius: 0; }
 

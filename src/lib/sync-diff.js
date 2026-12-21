@@ -19,7 +19,7 @@
    ========================================================================== */
 
 /** Fields that live per account rather than being shared by everyone. */
-export const PERSONAL_SETTINGS = ['theme', 'textScale', 'highContrast', 'reduceMotion'];
+export const PERSONAL_SETTINGS = ['theme', 'textScale', 'reduceMotion'];
 
 /** Fields everyone shares. */
 export const SHARED_SETTINGS = ['towelRotation', 'householdName'];

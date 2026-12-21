@@ -297,7 +297,7 @@ export const THEMES = {
     },
   },
   multicolor: {
-    label: "Multicolor",
+    label: "Multicolor Dark",
     category: 'core',
     animated: true,
     vars: {
@@ -340,6 +340,52 @@ export const THEMES = {
       "--towel-bg": "#1a4a2a",
       "--towel-text": "#5cff8f",
       "--warning": "#ffd75c",
+    },
+  },
+  'multicolor-light': {
+    label: "Multicolor Light",
+    category: 'core',
+    animated: true,
+    vars: {
+      "--accent": "#c2185b",
+      "--accent-light": "#d81b60",
+      "--accent-rgb": "194,24,91",
+      "--accent2": "#0277bd",
+      "--accent2-light": "#0288d1",
+      "--accent2-rgb": "2,119,189",
+      "--avail-on": "#0b0618",
+      "--banner-a": "#ff8fb8",
+      "--banner-b": "#b8a5ff",
+      "--banner-body": "#1a1030",
+      "--banner-title": "#0b0618",
+      "--bg": "linear-gradient(160deg,#fff7fb,#f6f4ff 55%,#f4fbff)",
+      "--bg-card": "#ffffff",
+      "--bg-elevated": "#ffffff",
+      "--bg-input": "#f4f1fa",
+      "--bg-input-alt": "#ebe6f6",
+      "--border": "#d8cfe8",
+      "--border-rgb": "216,207,232",
+      "--border2": "#bfb2d8",
+      "--danger": "#d32f2f",
+      "--danger-rgb": "211,47,47",
+      "--day4": "#ef6c00",
+      "--day5": "#558b2f",
+      "--day6": "#b7950b",
+      "--day7": "#00897b",
+      "--logo-bg": "#0b0618",
+      "--on-color": "#0b0618",
+      "--page-bg": "#faf7ff",
+      "--slot-blocked": "#ffd6dc",
+      "--slot-filled": "#e3dbff",
+      "--success": "#2e9e52",
+      "--text-body": "#2c2340",
+      "--text-faint": "#8a7fa3",
+      "--text-heading": "#160c2e",
+      "--text-muted": "#6f6488",
+      "--text-secondary": "#51466b",
+      "--towel-bg": "#d5f7e0",
+      "--towel-text": "#1b7a3d",
+      "--warning": "#d98200",
     },
   },
 
@@ -876,6 +922,34 @@ function derivedContrast(v) {
   };
 }
 
+/** Raises the opacity of an rgba() colour, for the see-through themes. */
+function firmer(value) {
+  const m = /^rgba\(([^)]+),\s*([\d.]+)\)$/.exec(String(value));
+  return m ? `rgba(${m[1]},${Math.min(1, Number(m[2]) * 2)})` : value;
+}
+
+/**
+ * Every box has a defined edge. Light themes draw it as a thin black line.
+ * On dark themes a black line alone would vanish into the background, so the
+ * theme's own border is brightened and a thin black line (--edge-ring) runs
+ * around the outside of it.
+ */
+function definedBorders(v) {
+  const card = toRgb(v['--bg-card']);
+  const light = card !== null && luminance(card) > 0.5;
+  const edge = (value) => {
+    if (light) return '#000000';
+    return card ? ensureContrast(value, v['--bg-card'], 2.6) : firmer(value);
+  };
+  return {
+    '--border': edge(v['--border']),
+    '--border2': edge(v['--border2']),
+    '--edge-ring': light ? 'transparent' : '#000000',
+    // Scroll bars and the sheet's grab handle are not outlines.
+    '--handle': v['--border2'],
+  };
+}
+
 export const DEFAULT_THEME = 'dark';
 
 /** Weekday colours 1 to 3, derived so every theme covers the full week. */
@@ -916,6 +990,7 @@ export function applyTheme(id) {
     ...theme.vars,
     ...fillWeekdayColours(theme.vars),
     ...derivedContrast(theme.vars),
+    ...definedBorders(theme.vars),
   };
   Object.entries(all).forEach(([name, value]) => {
     root.style.setProperty(name, value);
@@ -941,9 +1016,8 @@ function loadThemeFont(spec) {
 }
 
 /** Accessibility settings live on the root alongside the theme. */
-export function applyAccessibility({ textScale = 1, highContrast = false, reduceMotion = false }) {
+export function applyAccessibility({ textScale = 1, reduceMotion = false }) {
   const root = document.documentElement;
   root.style.setProperty('--text-scale', String(textScale));
-  root.dataset.contrast = highContrast ? 'high' : 'normal';
   root.dataset.motion = reduceMotion ? 'reduced' : 'full';
 }

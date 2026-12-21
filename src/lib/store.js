@@ -74,7 +74,6 @@ export function defaultState() {
       householdName: 'Cunning Family',
       theme: 'dark',
       textScale: 1,
-      highContrast: false,
       reduceMotion: false,
     },
   };
@@ -305,7 +304,6 @@ export function normalize(raw) {
       // A theme that has since been retired falls back to the default.
       theme: typeof s.theme === 'string' && THEMES[s.theme] ? s.theme : DEFAULT_THEME,
       textScale: Number.isFinite(scale) && scale >= 0.85 && scale <= 1.5 ? scale : 1,
-      highContrast: s.highContrast === true,
       reduceMotion: s.reduceMotion === true,
     },
   };

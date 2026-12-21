@@ -188,7 +188,7 @@
 .input, .select, .textarea {
   width: 100%; padding: 12px 14px; border-radius: var(--r-sm);
   background: var(--bg-input); border: 1.5px solid var(--border); color: var(--text-heading);
-  font-size: 1.0rem; outline: none;
+  font-size: 1.0rem; outline: 1px solid var(--edge-ring);
   transition: border-color var(--dur-fast), box-shadow var(--dur-fast), background-color var(--dur-fast);
 }
 .input::placeholder, .textarea::placeholder { color: var(--text-faint); }
@@ -211,7 +211,7 @@
   background: var(--bg-input-alt); border: 1px solid var(--border); flex-shrink: 0;
   transition: background-color var(--dur-mid) var(--ease-out), border-color var(--dur-mid);
 }
-.switch[aria-checked='true'] { background: var(--success); border-color: transparent; }
+.switch[aria-checked='true'] { background: var(--success); }
 .switch__knob {
   position: absolute; top: 2px; left: 2px; width: 25px; height: 25px; border-radius: 50%;
   background: #fff; box-shadow: 0 2px 5px rgba(0,0,0,0.35);
@@ -486,11 +486,11 @@ button.row:hover { background: var(--bg-elevated); }
 }
 .theme-card__preview {
   position: relative; height: 74px; border-radius: var(--r-sm); overflow: hidden;
-  border: 2px solid var(--border);
+  border: 1px solid var(--border);
   transition: transform var(--dur-mid) var(--ease-spring), border-color var(--dur-fast), box-shadow var(--dur-mid);
 }
 .theme-card:hover .theme-card__preview { transform: translateY(-3px) scale(1.03); box-shadow: var(--shadow-md); }
-.theme-card[aria-pressed='true'] .theme-card__preview { border-color: var(--accent); box-shadow: var(--glow); }
+.theme-card[aria-pressed='true'] .theme-card__preview { border: 2px solid var(--accent); box-shadow: var(--glow); }
 .theme-card__bar { position: absolute; left: 8px; right: 8px; top: 8px; height: 9px; border-radius: 3px; }
 .theme-card__rows { position: absolute; left: 8px; right: 8px; top: 24px; display: flex; flex-direction: column; gap: 4px; }
 .theme-card__rows i { display: block; height: 6px; border-radius: 2px; opacity: 0.75; }
@@ -567,7 +567,7 @@ button.row:hover { background: var(--bg-elevated); }
 .sheet--wide { max-width: 720px; }
 
 .sheet__grabber { display: grid; place-items: center; padding: 9px 0 3px; flex-shrink: 0; cursor: grab; }
-.sheet__grabber::before { content: ''; width: 38px; height: 5px; border-radius: var(--r-pill); background: var(--border2); }
+.sheet__grabber::before { content: ''; width: 38px; height: 5px; border-radius: var(--r-pill); background: var(--handle); }
 .sheet__head { display: flex; align-items: center; gap: 12px; padding: 12px 20px; flex-shrink: 0; }
 .sheet__title { flex: 1; font-size: 1.0938rem; font-weight: 720; letter-spacing: -0.024em; min-width: 0; }
 .sheet__close {
@@ -674,3 +674,28 @@ body.is-locked { overflow: hidden; }
   -webkit-overflow-scrolling: touch;
   scroll-behavior: smooth;
 }
+
+/* ---- Outlines ------------------------------------------------------------ */
+
+/* The thin black line around everything (see definedBorders in
+   lib/themes.js). An outline takes no space and follows the rounded corners.
+   :where keeps it weaker than any theme's own outline and the focus ring. */
+:where(.card, .week, .rows, .dayview, .sheet, .auth__card, .faq, .stat, .toast, .segmented, .topnav,
+  .iconbtn, .btn--secondary, .pin__dots, .switch, .chip, .avatar,
+  .preview-strip, .theme-card__preview) {
+  outline: 1px solid var(--edge-ring);
+}
+/* These have no border of their own, so they get the black line everywhere. */
+:where(.btn--primary, .btn--danger, .banner, .tblock, .segmented__thumb, .week__tag, .tag, .towel-badge,
+  .bkg__time, .brand__mark, .auth__mark, .sheet__close, .callout, .swatch) {
+  outline: 1px solid #000;
+}
+/* Multicolor and Barbie draw their borders in colour, light or dark, so the
+   black line goes around those too. */
+:where(:root[data-theme^='multicolor']) :where(.card, .week, .rows, .auth__card, .segmented, .sheet,
+  .iconbtn, .btn--secondary, .stat, .chip),
+:where(:root[data-theme='barbie']) :where(.card, .week, .rows, .auth__card, .segmented, .sheet, .stat) {
+  outline: 1px solid #000;
+}
+:root[data-theme^='multicolor'] .input,
+:root[data-theme^='multicolor'] .select { outline: 1px solid #000; }

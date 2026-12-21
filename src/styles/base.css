@@ -123,10 +123,10 @@ button:disabled { cursor: not-allowed; }
 
 ::selection { background: rgba(var(--accent-rgb), 0.32); }
 
-* { scrollbar-width: thin; scrollbar-color: var(--border2) transparent; }
+* { scrollbar-width: thin; scrollbar-color: var(--handle) transparent; }
 *::-webkit-scrollbar { width: 10px; height: 10px; }
 *::-webkit-scrollbar-thumb {
-  background: var(--border2);
+  background: var(--handle);
   border-radius: var(--r-pill);
   border: 3px solid transparent;
   background-clip: content-box;
@@ -211,20 +211,3 @@ button:disabled { cursor: not-allowed; }
   transition-duration: 0.001ms !important;
 }
 :root[data-motion='reduced'] .pressable:active:not(:disabled) { transform: none; }
-
-/* High contrast: firmer borders, brighter text, no decorative translucency. */
-:root[data-contrast='high'] {
-  --text-body: var(--text-heading);
-  --text-secondary: var(--text-heading);
-  --text-muted: var(--text-body);
-}
-:root[data-contrast='high'] body::after { opacity: 0; }
-:root[data-contrast='high'] .card,
-:root[data-contrast='high'] .week,
-:root[data-contrast='high'] .rows,
-:root[data-contrast='high'] .sheet {
-  border-width: 2px;
-  border-color: var(--text-body);
-  backdrop-filter: none;
-}
-:root[data-contrast='high'] .daycell { outline: 1px solid var(--border2); }

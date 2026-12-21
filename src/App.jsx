@@ -117,10 +117,9 @@ export default function App() {
   useEffect(() => {
     applyAccessibility({
       textScale: state.settings.textScale,
-      highContrast: state.settings.highContrast,
       reduceMotion: state.settings.reduceMotion,
     });
-  }, [state.settings.textScale, state.settings.highContrast, state.settings.reduceMotion]);
+  }, [state.settings.textScale, state.settings.reduceMotion]);
 
   /* Roll the calendar over when the date changes or the tab regains focus. */
   useEffect(() => {
