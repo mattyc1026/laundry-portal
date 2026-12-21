@@ -12,8 +12,8 @@ importScripts('https://www.gstatic.com/firebasejs/12.4.0/firebase-messaging-comp
 /* ---- 1. The app's files -------------------------------------------------- */
 
 // Both filled in by the build (see vite.config.js).
-const BUILD = '437e6ff904f9';
-const FILES = ["assets/app-icon-DsMW4Tms.png","assets/index-CnbWq1sB.css","assets/index-D467irKg.js","favicon.ico","icons/apple-touch-icon.png","icons/icon-16.png","icons/icon-192.png","icons/icon-32.png","icons/icon-512.png","icons/maskable-192.png","icons/maskable-512.png","manifest.webmanifest"];
+const BUILD = '48065be2170e';
+const FILES = ["assets/app-icon-DsMW4Tms.png","assets/index-D7ZeHJCw.css","assets/index-iDLIPZIn.js","favicon.ico","icons/apple-touch-icon.png","icons/icon-16.png","icons/icon-192.png","icons/icon-32.png","icons/icon-512.png","icons/maskable-192.png","icons/maskable-512.png","manifest.webmanifest"];
 
 const SHELL = `shell-${BUILD}`;
 const FONTS = 'fonts-v1';
