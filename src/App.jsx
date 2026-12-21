@@ -41,19 +41,20 @@ export default function App() {
   const [view, setView] = useState('calendar');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [tipOpen, setTipOpen] = useState(false);
-  const [bannerHidden, setBannerHidden] = useState(false);
+  const [bannerHiddenOn, setBannerHiddenOn] = useState(null); // date key
   const [status, setStatus] = useState('connecting');
-  const [, setStamp] = useState(todayKey);
+  const [today, setToday] = useState(todayKey);
 
   const { toasts, push, dismiss } = useToasts();
-  const writing = useRef(false);
   const applyingRemote = useRef(false);
 
   // Always the newest state, so dispatch can return a result synchronously.
+  // Every setState below sets this first, so the two never disagree.
   const stateRef = useRef(state);
-  stateRef.current = state;
   const sessionIdRef = useRef(sessionId);
-  sessionIdRef.current = sessionId;
+  useEffect(() => { sessionIdRef.current = sessionId; }, [sessionId]);
+  // When the connection to the database dropped, or null while it is up.
+  const lostAt = useRef(null);
 
   /* ---- Persistence ----------------------------------------------------- */
 
@@ -67,11 +68,15 @@ export default function App() {
   /* The live subscription. Remote snapshots are applied with the echo guard
      set so they are never pushed straight back to the database. */
   useEffect(() => {
-    setStatus('connecting');
+    lostAt.current = Date.now();
     const stop = subscribePortal({
       userId: sessionId,
       fallback: stateRef.current,
-      onStatus: setStatus,
+      onStatus: (now) => {
+        if (now === 'online') lostAt.current = null;
+        else if (lostAt.current === null) lostAt.current = Date.now();
+        setStatus(now);
+      },
       onState: (remote) => {
         applyingRemote.current = true;
         stateRef.current = remote;
@@ -97,7 +102,10 @@ export default function App() {
   /* Other tabs on this device stay in step even while offline. */
   useEffect(() => {
     function onStorage(event) {
-      if (event.key === STORAGE_KEY && !writing.current) setState(loadState());
+      if (event.key === STORAGE_KEY) {
+        stateRef.current = loadState();
+        setState(stateRef.current);
+      }
       if (event.key === SESSION_KEY) setSessionId(loadSession()?.userId || null);
     }
     window.addEventListener('storage', onStorage);
@@ -116,7 +124,7 @@ export default function App() {
 
   /* Roll the calendar over when the date changes or the tab regains focus. */
   useEffect(() => {
-    const sync = () => setStamp((prev) => (prev === todayKey() ? prev : todayKey()));
+    const sync = () => setToday(todayKey());
     const interval = setInterval(sync, 60000);
     document.addEventListener('visibilitychange', sync);
     window.addEventListener('focus', sync);
@@ -142,8 +150,8 @@ export default function App() {
   // The towel banner only shows on the day the viewer actually has towel duty.
   const towel = useMemo(() => {
     const next = viewer ? nextTowelDay(state, viewer.id) : null;
-    return next && next.day.key === todayKey() ? next : null;
-  }, [state, viewer]);
+    return next && next.day.key === today ? next : null;
+  }, [state, viewer, today]);
 
   /**
    * The single mutation point. Mutators are pure, so the result is available
@@ -165,6 +173,13 @@ export default function App() {
 
   const dispatch = useCallback(
     (mutator) => {
+      // The app opens without signal now. A change made then would look saved
+      // and quietly disappear, so it is refused instead. A short drop is fine:
+      // those writes wait and go out when the connection returns.
+      const down = lostAt.current !== null && Date.now() - lostAt.current > 10000;
+      if (navigator.onLine === false || down) {
+        return { ok: false, message: 'No connection. Try again when you are back online.', type: 'error' };
+      }
       const { state: next, result } = mutator(stateRef.current);
       if (result.ok) commit(next, stateRef.current.users.find((u) => u.id === sessionIdRef.current)?.id);
       return result;
@@ -173,12 +188,13 @@ export default function App() {
   );
 
   const isAdmin = viewer?.id === ADMIN_USER;
+  const screen = view === 'admin' && !isAdmin ? 'calendar' : view;
 
   /* Notifications: keep this device's token current, and show incoming
      messages as a toast while the app is open (the system only shows them
      when it is closed). */
   const pushToastRef = useRef(push);
-  pushToastRef.current = push;
+  useEffect(() => { pushToastRef.current = push; }, [push]);
   const viewerId = viewer?.id || null;
   useEffect(() => {
     if (!viewerId) return undefined;
@@ -188,15 +204,11 @@ export default function App() {
     });
   }, [viewerId]);
 
-  useEffect(() => {
-    if (view === 'admin' && !isAdmin) setView('calendar');
-  }, [view, isAdmin]);
-
   function signIn(id) {
     commit(recordSignIn(stateRef.current, id), id);
     setSessionId(id);
     setView('calendar');
-    setBannerHidden(false);
+    setBannerHiddenOn(null);
     setTipOpen(true);
   }
 
@@ -219,7 +231,7 @@ export default function App() {
         viewerName={userLabel(state, viewer.id)}
         viewerColor={group?.color}
         householdName={state.settings.householdName}
-        view={view}
+        view={screen}
         onNavigate={setView}
         showAdmin={isAdmin}
         status={status}
@@ -230,19 +242,19 @@ export default function App() {
           push('Signed out.', 'info');
         }}
       >
-        {view === 'calendar' ? (
+        {screen === 'calendar' ? (
           <>
-            {!bannerHidden ? (
-              <TowelBanner towel={towel} onDismiss={() => setBannerHidden(true)} />
+            {bannerHiddenOn !== today ? (
+              <TowelBanner towel={towel} onDismiss={() => setBannerHiddenOn(today)} />
             ) : null}
             <RequestsPanel state={state} viewer={viewer} dispatch={dispatch} push={push} />
             <CalendarScreen state={state} viewer={viewer} dispatch={dispatch} push={push} />
           </>
         ) : null}
 
-        {view === 'help' ? <HelpScreen /> : null}
+        {screen === 'help' ? <HelpScreen /> : null}
 
-        {view === 'admin' && isAdmin ? (
+        {screen === 'admin' ? (
           <AdminScreen state={state} viewer={viewer} dispatch={dispatch} push={push} />
         ) : null}
       </AppShell>

@@ -27,7 +27,7 @@ export default function Sheet({
   const timer = useRef(null);
   const closingRef = useRef(false);
   const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
 
   // Deliberately has no dependencies. If this handler changed identity while
   // closing, the overlay effect would tear down and re-arm mid-animation,

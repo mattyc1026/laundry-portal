@@ -12,7 +12,7 @@
 
 import { addDays, DAY_FULL, formatShortDate, toKey } from './date.js';
 import { minutesUntil, pendingTargets } from './store.js';
-import { activeGroups, resolveDay, TOWEL_MODES } from './schedule.js';
+import { activeGroups, resolveDay, slotDays, TOWEL_MODES } from './schedule.js';
 import { formatSlot } from './time.js';
 
 /** How far ahead of today a change is compared. */
@@ -131,8 +131,10 @@ export function buildNotifications(prev, next, actorId, today) {
     const label = formatShortDate(r.key);
     const requester = firstName(next, r.requesterId);
     if (entry.action === 'request-approved') {
-      settledByRequest.add(`${r.key}|${r.groupId}`);
-      r.targets.forEach((t) => settledByRequest.add(`${r.key}|${t}`));
+      slotDays(r.key, r).forEach((part) => {
+        settledByRequest.add(`${part.key}|${r.groupId}`);
+        r.targets.forEach((t) => settledByRequest.add(`${part.key}|${t}`));
+      });
       if (r.swapKey) {
         settledByRequest.add(`${r.swapKey}|${r.groupId}`);
         r.targets.forEach((t) => settledByRequest.add(`${r.swapKey}|${t}`));

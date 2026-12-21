@@ -4,6 +4,10 @@
    A slot is minutes from local midnight: { start, end } with 0 <= start <
    end <= 1440. A whole day is { start: 0, end: 1440 }.
 
+   While someone is picking a time, and on a request, the end may run past
+   1440 into the following day. It is split at midnight before it is stored,
+   so a booking on the calendar never leaves its own day.
+
    Minutes avoid every timezone and parsing problem that comes with storing
    clock strings, and make overlap arithmetic plain integer comparison.
    ========================================================================== */
@@ -11,14 +15,18 @@
 export const DAY_START = 0;
 export const DAY_END = 1440;
 
+/** The time picker moves in quarter hours. */
+export const TIME_STEP = 15;
+
 export function isAllDay(slot) {
   return slot.start <= DAY_START && slot.end >= DAY_END;
 }
 
-/** "9:00 AM", "12:30 PM", "Midnight". */
+/** "9:00 AM", "Noon", "12:30 PM", "Midnight". */
 export function formatMinutes(mins) {
   const m = ((Math.round(mins) % DAY_END) + DAY_END) % DAY_END;
-  if (m === 0) return '12:00 AM';
+  if (m === 0) return 'Midnight';
+  if (m === DAY_END / 2) return 'Noon';
   const hour24 = Math.floor(m / 60);
   const minute = m % 60;
   const suffix = hour24 < 12 ? 'AM' : 'PM';
@@ -26,24 +34,45 @@ export function formatMinutes(mins) {
   return `${hour12}:${String(minute).padStart(2, '0')} ${suffix}`;
 }
 
-/** "All day" or "9:00 AM - 12:00 PM". */
+/** "All day", "9:00 AM - Noon" or "10:00 PM - 1:00 AM next day". */
 export function formatSlot(slot) {
+  if (slot.end > DAY_END) {
+    return `${formatMinutes(slot.start)} - ${formatMinutes(slot.end)} next day`;
+  }
   if (isAllDay(slot)) return 'All day';
-  const end = slot.end >= DAY_END ? 'Midnight' : formatMinutes(slot.end);
-  return `${formatMinutes(slot.start)} - ${end}`;
+  return `${formatMinutes(slot.start)} - ${formatMinutes(slot.end)}`;
 }
 
-/** Minutes to "HH:MM" for a native time input. */
-export function toTimeValue(mins) {
-  const m = Math.max(0, Math.min(DAY_END - 1, Math.round(mins)));
-  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+function steps(from, to, keep) {
+  const out = [];
+  for (let m = Math.ceil(from / TIME_STEP) * TIME_STEP; m <= to; m += TIME_STEP) out.push(m);
+  // An older booking can sit off the quarter hour. Its own time stays in the
+  // list so opening it does not quietly change it.
+  if (keep >= from && keep <= to && !out.includes(keep)) {
+    out.push(keep);
+    out.sort((a, b) => a - b);
+  }
+  return out;
 }
 
-export function fromTimeValue(value) {
-  const m = /^(\d{1,2}):(\d{2})$/.exec(value || '');
-  if (!m) return null;
-  const mins = Number(m[1]) * 60 + Number(m[2]);
-  return mins >= 0 && mins <= DAY_END ? mins : null;
+/** Start times on offer: Midnight through 11:45 PM. */
+export function startChoices(current) {
+  return steps(DAY_START, DAY_END - TIME_STEP, current);
+}
+
+/**
+ * End times on offer after a given start: through Midnight on the same day,
+ * then on into the following day, always short of a full 24 hours.
+ */
+export function endChoices(start, current) {
+  return steps(start + 1, Math.max(DAY_END, start + DAY_END - TIME_STEP), current);
+}
+
+/** Moves the start, keeping the length when the old end no longer fits. */
+export function withStart(slot, start) {
+  if (slot.end > start && slot.end - start < DAY_END) return { ...slot, start };
+  const length = Math.max(TIME_STEP, slot.end - slot.start);
+  return { ...slot, start, end: Math.min(start + length, DAY_END) };
 }
 
 export function overlaps(a, b) {

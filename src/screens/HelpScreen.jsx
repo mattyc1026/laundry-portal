@@ -13,8 +13,8 @@ const FAQ = [
   {
     q: 'The day I want is already taken. Now what?',
     a: [
-      'Tap the day and choose your time. Instead of booking it, the app sends them a request, and you can add a short note.',
-      'You can ask for the time outright, or offer to swap one of your own days for it. Nothing changes until they approve. If they decline, your request is dropped.',
+      'Tap the day and choose the entire day or a time slot. For the entire day you can request it, or swap one of your own days for it. A time slot is always a request.',
+      'You can add a short note. Nothing changes until they approve. If they decline, your request is dropped.',
       'They get reminders until they answer, more often as the day gets closer. If they never answer, the request is approved automatically when that time arrives.',
     ],
   },

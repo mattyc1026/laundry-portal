@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import Segmented from '../ui/Segmented.jsx';
 import Icon from '../ui/Icon.jsx';
 import DaySheet from '../components/DaySheet.jsx';
@@ -105,7 +105,7 @@ const HOUR_H = 52;
 const START_HOUR = 6;
 const END_HOUR = 24;
 
-function DayView({ day, myGroupId, onOpen }) {
+function DayView({ day, onOpen }) {
   const hours = [];
   for (let h = START_HOUR; h <= END_HOUR; h += 1) hours.push(h);
 
@@ -199,10 +199,11 @@ function DayView({ day, myGroupId, onOpen }) {
 
 export default function CalendarScreen({ state, viewer, dispatch, push }) {
   const [view, setView] = useState('six');
-  const [cursor, setCursor] = useState(() => todayKey());
+  const [picked, setPicked] = useState(null); // null follows today
   const [openKey, setOpenKey] = useState(null);
 
   const today = todayKey();
+  const cursor = picked && picked > today ? picked : today;
   const myGroup = groupForUser(state, viewer.id);
   const myGroupId = myGroup?.id || null;
 
@@ -231,13 +232,9 @@ export default function CalendarScreen({ state, viewer, dispatch, push }) {
     [openKey, state, today]
   );
 
-  useEffect(() => {
-    if (view !== 'six' && cursor < today) setCursor(today);
-  }, [view, cursor, today]);
-
   function step(days) {
     haptic('light');
-    setCursor(toKey(addDays(new Date(`${cursor}T12:00:00`), days)));
+    setPicked(toKey(addDays(new Date(`${cursor}T12:00:00`), days)));
   }
 
   return (
@@ -262,7 +259,7 @@ export default function CalendarScreen({ state, viewer, dispatch, push }) {
           <button
             type="button"
             className="btn btn--ghost btn--sm pressable"
-            onClick={() => setCursor(today)}
+            onClick={() => setPicked(null)}
           >
             Today
           </button>
@@ -309,7 +306,7 @@ export default function CalendarScreen({ state, viewer, dispatch, push }) {
         ) : null}
 
         {view === 'day' && dayOfCursor ? (
-          <DayView day={dayOfCursor} myGroupId={myGroupId} onOpen={setOpenKey} />
+          <DayView day={dayOfCursor} onOpen={setOpenKey} />
         ) : null}
       </div>
 

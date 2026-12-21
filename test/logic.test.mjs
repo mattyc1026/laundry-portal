@@ -103,7 +103,7 @@ test('bookings always come back sorted by start time', () => {
 
 test('slots format for humans', () => {
   assert.equal(formatSlot({ start: 0, end: 1440 }), 'All day');
-  assert.equal(formatSlot({ start: AM9, end: PM12 }), '9:00 AM - 12:00 PM');
+  assert.equal(formatSlot({ start: AM9, end: PM12 }), '9:00 AM - Noon');
   assert.equal(formatSlot({ start: PM6, end: 1440 }), '6:00 PM - Midnight');
 });
 

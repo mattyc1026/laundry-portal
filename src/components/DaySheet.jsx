@@ -2,17 +2,24 @@ import { useMemo, useState } from 'react';
 import Sheet from '../ui/Sheet.jsx';
 import Icon from '../ui/Icon.jsx';
 import Switch from '../ui/Switch.jsx';
-import { formatLongDate, formatShortDate, relativeLabel } from '../lib/date.js';
+import { addDays, DAY_ABBR, formatLongDate, formatShortDate, relativeLabel } from '../lib/date.js';
 import {
   DAY_END,
   DAY_START,
-  conflictsFor,
+  endChoices,
+  formatMinutes,
   formatSlot,
-  fromTimeValue,
+  startChoices,
   suggestSlot,
-  toTimeValue,
+  withStart,
 } from '../lib/time.js';
-import { activeGroups, bookingsOf, groupForUser, groupUpcomingBookings } from '../lib/schedule.js';
+import {
+  activeGroups,
+  bookingsOf,
+  groupForUser,
+  groupUpcomingBookings,
+  slotDays,
+} from '../lib/schedule.js';
 import {
   ADMIN_USER,
   book,
@@ -24,49 +31,54 @@ import {
   resetDay,
   setBlocked,
   setTowels,
+  slotConflicts,
 } from '../lib/store.js';
 import { RequestRow } from './RequestsPanel.jsx';
 import { haptic } from '../lib/haptics.js';
 
-/** Start and end inputs shared by booking and editing. */
-function TimeFields({ value, onChange, idPrefix }) {
+/**
+ * Start and end times in quarter hours, shared by booking and editing. End
+ * times past midnight carry the name of the following day.
+ */
+function TimeFields({ value, onChange, idPrefix, date }) {
+  const nextDay = DAY_ABBR[addDays(date, 1).getDay()];
   return (
     <div className="auth__grid2">
       <div className="field">
         <label className="field__label" htmlFor={`${idPrefix}-start`}>Start</label>
-        <input
+        <select
           id={`${idPrefix}-start`}
-          className="input"
-          type="time"
-          step="900"
-          value={toTimeValue(value.start)}
-          onChange={(e) => {
-            const v = fromTimeValue(e.target.value);
-            if (v !== null) onChange({ ...value, start: v });
-          }}
-        />
+          className="select"
+          value={value.start}
+          onChange={(e) => onChange(withStart(value, Number(e.target.value)))}
+        >
+          {startChoices(value.start).map((m) => (
+            <option key={m} value={m}>{formatMinutes(m)}</option>
+          ))}
+        </select>
       </div>
       <div className="field">
         <label className="field__label" htmlFor={`${idPrefix}-end`}>End</label>
-        <input
+        <select
           id={`${idPrefix}-end`}
-          className="input"
-          type="time"
-          step="900"
-          value={toTimeValue(value.end >= DAY_END ? DAY_END - 1 : value.end)}
-          onChange={(e) => {
-            const v = fromTimeValue(e.target.value);
-            if (v !== null) onChange({ ...value, end: v === DAY_END - 1 ? DAY_END : v });
-          }}
-        />
+          className="select"
+          value={value.end}
+          onChange={(e) => onChange({ ...value, end: Number(e.target.value) })}
+        >
+          {endChoices(value.start, value.end).map((m) => (
+            <option key={m} value={m}>
+              {m > DAY_END ? `${formatMinutes(m)} ${nextDay}` : formatMinutes(m)}
+            </option>
+          ))}
+        </select>
       </div>
     </div>
   );
 }
 
 /**
- * Everything you can do to a date lives here: book all day or a slot, or
- * take time that belongs to someone else once you have their permission.
+ * Everything you can do to a date lives here: book all day or a slot, or ask
+ * for time that belongs to someone else.
  *
  * The admin gets full control on top of that, on any day including past
  * ones: book as anyone, edit anyone's time or move it to someone else,
@@ -76,19 +88,22 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
   const myGroup = groupForUser(state, viewer.id);
   const isAdmin = viewer.id === ADMIN_USER;
   const current = useMemo(() => bookingsOf(state, day.key), [state, day.key]);
-  const dayRequests = state.requests.filter((r) => r.key === day.key);
+  const dayRequests = state.requests.filter((r) =>
+    slotDays(r.key, r).some((part) => part.key === day.key)
+  );
   const canChange = !day.isPast || isAdmin;
 
   const [mode, setMode] = useState('idle'); // idle | allday | slot | edit
   const [slot, setSlot] = useState(() => suggestSlot(current));
-  // The admin can ask for taken time instead of taking it.
-  const [adminAsk, setAdminAsk] = useState(true);
+  // Only the admin can take someone's time outright. Asking is the default.
+  const [takeNow, setTakeNow] = useState(false);
   const [note, setNote] = useState('');
   // Someone else's booking being removed, waiting on the permission prompt.
   const [removing, setRemoving] = useState(null); // { index, label }
   // Only the admin can choose to remove someone outright instead of asking.
   const [removeAsk, setRemoveAsk] = useState(true);
-  const [resolution, setResolution] = useState('replace'); // replace | swap
+  // For a whole day: ask for it, or offer one of your own days for it.
+  const [dayChoice, setDayChoice] = useState('replace'); // replace | swap
   const [swapKey, setSwapKey] = useState('');
   // The admin can book on behalf of anyone. Everyone else books as themselves.
   const [bookAs, setBookAs] = useState(() => myGroup?.id || activeGroups(state)[0]?.id || '');
@@ -98,17 +113,20 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
   const actingGroupId = isAdmin ? bookAs : myGroup?.id;
   const actingGroup = state.groups.find((g) => g.id === actingGroupId) || null;
 
-  const incoming =
-    mode === 'allday'
-      ? { start: DAY_START, end: DAY_END, groupId: actingGroupId }
-      : { ...slot, groupId: actingGroupId };
+  const incoming = useMemo(
+    () => ({
+      ...(mode === 'allday' ? { start: DAY_START, end: DAY_END } : slot),
+      groupId: actingGroupId,
+    }),
+    [mode, slot, actingGroupId]
+  );
 
   const clashes = useMemo(
     () =>
-      mode === 'idle' || mode === 'edit' || !actingGroupId
+      (mode !== 'allday' && mode !== 'slot') || !actingGroupId
         ? []
-        : conflictsFor(current, incoming).filter((c) => !isAdmin || c.groupId !== actingGroupId),
-    [current, incoming, mode, actingGroupId, isAdmin]
+        : slotConflicts(state, day.key, incoming).filter((c) => !isAdmin || c.groupId !== actingGroupId),
+    [state, day.key, incoming, mode, actingGroupId, isAdmin]
   );
 
   const clashLabels = [
@@ -116,14 +134,22 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
       clashes.map((c) => state.groups.find((g) => g.id === c.groupId)?.label || 'someone')
     ),
   ];
+  const takenByOthers = current.some((b) => b.groupId !== actingGroupId);
 
-  const otherDays = useMemo(
-    () =>
-      actingGroupId
-        ? groupUpcomingBookings(state, actingGroupId).filter((b) => b.day.key !== day.key)
-        : [],
-    [state, actingGroupId, day.key]
-  );
+  // Days this group could give in a swap, one entry per day.
+  const swapDays = useMemo(() => {
+    const byDay = new Map();
+    if (actingGroupId) {
+      groupUpcomingBookings(state, actingGroupId).forEach(({ day: d, booking }) => {
+        if (d.key !== day.key) byDay.set(d.key, [...(byDay.get(d.key) || []), booking]);
+      });
+    }
+    return [...byDay.entries()];
+  }, [state, actingGroupId, day.key]);
+  // Swapping is day for day with one owner, never for a time slot.
+  const canSwap = mode === 'allday' && clashLabels.length === 1 && swapDays.length > 0;
+  const resolution = canSwap ? dayChoice : 'replace';
+  const asking = !isAdmin || !takeNow;
 
   function run(mutator, close = true) {
     const result = dispatch(mutator);
@@ -138,7 +164,7 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
       push('Your account is not on the calendar yet.', 'error');
       return;
     }
-    if (clashes.length > 0 && (!isAdmin || adminAsk)) {
+    if (clashes.length > 0 && asking) {
       run((s) =>
         requestTime(s, {
           key: day.key,
@@ -219,8 +245,7 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
     (mode === 'allday' || mode === 'slot') &&
     Boolean(actingGroupId) &&
     incoming.end > incoming.start &&
-    (clashes.length === 0 ||
-      resolution === 'replace' || (resolution === 'swap' && Boolean(swapKey)));
+    (clashes.length === 0 || resolution === 'replace' || Boolean(swapKey));
 
   const editValid = editing && editing.end > editing.start;
   const editedBooking = mode === 'edit' && editing ? day.bookings[editing.index] : null;
@@ -236,11 +261,11 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
           <Icon name="check" size={16} />
           {clashes.length === 0
             ? 'Confirm booking'
-            : !isAdmin || adminAsk
+            : asking
               ? 'Send request'
               : resolution === 'swap'
-              ? 'Confirm swap'
-              : 'Take this time'}
+                ? 'Swap now'
+                : 'Take it now'}
         </button>
       </>
     );
@@ -453,6 +478,7 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
           </div>
           <TimeFields
             idPrefix="edit"
+            date={day.date}
             value={editing}
             onChange={(v) => setEditing((p) => ({ ...p, start: v.start, end: v.end }))}
           />
@@ -525,7 +551,11 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
           ) : null}
           <button type="button" className="btn btn--primary btn--block pressable" onClick={() => setMode('allday')}>
             <Icon name="calendar" size={16} />
-            {isAdmin && actingGroup ? `Book ${actingGroup.label} all day` : 'Book the whole day'}
+            {takenByOthers
+              ? 'Entire day'
+              : isAdmin && actingGroup
+                ? `Book ${actingGroup.label} all day`
+                : 'Book the whole day'}
           </button>
           <button
             type="button"
@@ -536,7 +566,11 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
             }}
           >
             <Icon name="clock" size={16} />
-            {isAdmin && actingGroup ? `Book ${actingGroup.label} a time slot` : 'Book a time slot'}
+            {takenByOthers
+              ? 'Time slot'
+              : isAdmin && actingGroup
+                ? `Book ${actingGroup.label} a time slot`
+                : 'Book a time slot'}
           </button>
         </div>
       ) : null}
@@ -544,16 +578,10 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
       {/* ---- Slot picker --------------------------------------------------- */}
       {mode === 'slot' ? (
         <div className="sheet__stack">
-          <TimeFields idPrefix="slot" value={slot} onChange={setSlot} />
-          {incoming.end <= incoming.start ? (
-            <p className="field__hint" style={{ color: 'var(--danger)' }}>
-              The end time has to be after the start time.
-            </p>
-          ) : (
-            <p className="field__hint">
-              {isAdmin && actingGroup ? `Booking ${actingGroup.label}` : 'You are booking'} {formatSlot(incoming)}.
-            </p>
-          )}
+          <TimeFields idPrefix="slot" date={day.date} value={slot} onChange={setSlot} />
+          <p className="field__hint">
+            {isAdmin && actingGroup ? `Booking ${actingGroup.label}` : 'You are booking'} {formatSlot(incoming)}.
+          </p>
         </div>
       ) : null}
 
@@ -565,39 +593,59 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
             {clashLabels.join(' and ')} {clashLabels.length > 1 ? 'have' : 'has'} this time.
           </div>
 
-          {isAdmin ? (
-            <div className="field">
-              <span className="field__label">How do you want to get it?</span>
-              <div className="rows">
-                <button
-                  type="button"
-                  className="row pressable"
-                  aria-pressed={adminAsk}
-                  onClick={() => setAdminAsk(true)}
-                >
-                  <Icon name={adminAsk ? 'check' : 'square'} size={17} />
-                  <div className="row__body">
-                    <div className="row__title">Send a request</div>
-                    <div className="row__sub">Nothing changes until they approve</div>
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  className="row pressable"
-                  aria-pressed={!adminAsk}
-                  onClick={() => setAdminAsk(false)}
-                >
-                  <Icon name={!adminAsk ? 'check' : 'square'} size={17} />
-                  <div className="row__body">
-                    <div className="row__title">Take it now</div>
-                    <div className="row__sub">The change happens right away</div>
-                  </div>
-                </button>
-              </div>
+          {mode === 'allday' ? (
+            <div className="rows">
+              <button
+                type="button"
+                className="row pressable"
+                aria-pressed={resolution === 'replace'}
+                onClick={() => setDayChoice('replace')}
+              >
+                <Icon name={resolution === 'replace' ? 'check' : 'square'} size={17} />
+                <div className="row__body">
+                  <div className="row__title">Request day</div>
+                </div>
+              </button>
+              <button
+                type="button"
+                className="row pressable"
+                aria-pressed={resolution === 'swap'}
+                disabled={!canSwap}
+                onClick={() => setDayChoice('swap')}
+              >
+                <Icon name={resolution === 'swap' ? 'check' : 'square'} size={17} />
+                <div className="row__body">
+                  <div className="row__title">Swap day</div>
+                  {canSwap ? null : (
+                    <div className="row__sub">
+                      {swapDays.length === 0 ? 'No other days to give' : 'More than one user has this day'}
+                    </div>
+                  )}
+                </div>
+              </button>
             </div>
           ) : null}
 
-          {!isAdmin || adminAsk ? (
+          {resolution === 'swap' ? (
+            <div className="field">
+              <label className="field__label" htmlFor="swap-day">Give them</label>
+              <select
+                id="swap-day"
+                className="select"
+                value={swapKey}
+                onChange={(e) => setSwapKey(e.target.value)}
+              >
+                <option value="">Pick a day</option>
+                {swapDays.map(([key, bookings]) => (
+                  <option key={key} value={key}>
+                    {formatShortDate(key)} · {bookings.map((b) => formatSlot(b)).join(', ')}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+
+          {asking ? (
             <div className="field">
               <label className="field__label" htmlFor="request-note">Note (optional)</label>
               <input
@@ -610,64 +658,17 @@ export default function DaySheet({ day, state, viewer, dispatch, push, onClose }
             </div>
           ) : null}
 
-          <div className="field">
-            <span className="field__label">What should happen to their booking?</span>
+          {isAdmin ? (
             <div className="rows">
-              <button
-                type="button"
-                className="row pressable"
-                aria-pressed={resolution === 'replace'}
-                onClick={() => setResolution('replace')}
-              >
-                <Icon name={resolution === 'replace' ? 'check' : 'square'} size={17} />
+              <div className="row">
+                <Icon name="check" size={17} />
                 <div className="row__body">
-                  <div className="row__title">{!isAdmin || adminAsk ? 'Ask for this time' : 'Replace their name'}</div>
-                  <div className="row__sub">
-                    They give up this time and get nothing back
-                  </div>
+                  <div className="row__title">Take it without asking</div>
                 </div>
-              </button>
-              <button
-                type="button"
-                className="row pressable"
-                aria-pressed={resolution === 'swap'}
-                disabled={otherDays.length === 0}
-                onClick={() => setResolution('swap')}
-              >
-                <Icon name={resolution === 'swap' ? 'check' : 'square'} size={17} />
-                <div className="row__body">
-                  <div className="row__title">
-                    {isAdmin && actingGroup ? `Swap with one of ${actingGroup.label}'s days` : 'Swap with one of my days'}
-                  </div>
-                  <div className="row__sub">
-                    {otherDays.length === 0
-                      ? 'There are no other days to offer'
-                      : 'They take that day in exchange'}
-                  </div>
-                </div>
-              </button>
-            </div>
-          </div>
-
-          {resolution === 'swap' ? (
-            <div className="field">
-              <label className="field__label" htmlFor="swap-day">Give them</label>
-              <select
-                id="swap-day"
-                className="select"
-                value={swapKey}
-                onChange={(e) => setSwapKey(e.target.value)}
-              >
-                <option value="">Pick a day</option>
-                {otherDays.map(({ day: d, booking }) => (
-                  <option key={`${d.key}-${booking.id}`} value={d.key}>
-                    {formatShortDate(d.key)} · {formatSlot(booking)}
-                  </option>
-                ))}
-              </select>
+                <Switch checked={takeNow} label="Take it without asking" onChange={setTakeNow} />
+              </div>
             </div>
           ) : null}
-
         </div>
       ) : null}
 

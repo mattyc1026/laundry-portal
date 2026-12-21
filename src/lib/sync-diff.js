@@ -24,15 +24,6 @@ export const PERSONAL_SETTINGS = ['theme', 'textScale', 'highContrast', 'reduceM
 /** Fields everyone shares. */
 export const SHARED_SETTINGS = ['towelRotation', 'householdName'];
 
-function shallowEqual(a, b) {
-  if (a === b) return true;
-  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
-  const ka = Object.keys(a);
-  const kb = Object.keys(b);
-  if (ka.length !== kb.length) return false;
-  return ka.every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]));
-}
-
 function deepEqual(a, b) {
   return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 }

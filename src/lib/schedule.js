@@ -12,7 +12,7 @@
    booking but sign in separately.
    ========================================================================== */
 
-import { addDays, startOfWeek, toKey, todayKey, weekKeys } from './date.js';
+import { addDays, daysBetween, isValidKey, startOfWeek, toKey, todayKey, weekKeys } from './date.js';
 import { DAY_END, DAY_START, isAllDay } from './time.js';
 
 export const WEEKS_IN_VIEW = 6;
@@ -208,14 +208,40 @@ export function resolveWeek(state, weekStart, reference = todayKey()) {
 export function bookingsOf(state, key) {
   const day = resolveDay(state, key);
   if (!day) return [];
-  return day.bookings.map(({ group, label, allDay, towels, towelsManual, ...b }) => ({
-    ...b,
+  return day.bookings.map((b) => ({
     // A rotation default becomes a real booking the moment it is edited. Its
     // id stays the same stable rotation id, so removing or editing it by id
     // finds it. A fresh id here used to make those fail with "gone".
     id: b.id,
+    groupId: b.groupId,
+    start: b.start,
+    end: b.end,
+    ...(b.note === undefined ? {} : { note: b.note }),
     fromRotation: false,
   }));
+}
+
+/**
+ * Splits a slot at midnight into the calendar days it lands on. Anything up
+ * to midnight stays on its own day; the rest goes on the following day.
+ */
+export function slotDays(key, { start, end }) {
+  if (end <= DAY_END) return [{ key, start, end }];
+  const nextKey = toKey(addDays(new Date(`${key}T12:00:00`), 1));
+  return [
+    { key, start, end: DAY_END },
+    { key: nextKey, start: DAY_START, end: end - DAY_END },
+  ];
+}
+
+/** How long a past date's changes are kept before the server clears them. */
+export const KEEP_PAST_DAYS = 60;
+
+/** Dates old enough to clear out of the database. */
+export function staleDateKeys(overrides, today, keepDays = KEEP_PAST_DAYS) {
+  return Object.keys(overrides || {}).filter(
+    (key) => isValidKey(key) && daysBetween(key, today) > keepDays
+  );
 }
 
 /* ---- Viewer helpers ------------------------------------------------------ */

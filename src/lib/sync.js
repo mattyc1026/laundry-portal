@@ -8,6 +8,7 @@
    ========================================================================== */
 
 import {
+  get,
   onValue,
   push as pushRef,
   ref,
@@ -166,7 +167,6 @@ export function trackPresence(userId) {
 export async function seedIfEmpty(state) {
   const db = database();
   if (!db) return false;
-  const { get } = await import('firebase/database');
   const snap = await get(ref(db, ROOT));
   if (snap.exists()) return false;
   const users = {};
@@ -192,7 +192,6 @@ export async function seedIfEmpty(state) {
 export async function ensureAccounts(defaults) {
   const db = database();
   if (!db) return { fixed: [] };
-  const { get } = await import('firebase/database');
   try {
     const snap = await get(ref(db, `${ROOT}/users`));
     const { updates, fixed } = seedAccountUpdates(snap.val(), defaults);

@@ -4,6 +4,7 @@ import './index.css';
 import App from './App.jsx';
 import { applyAccessibility, applyTheme } from './lib/themes.js';
 import { loadState } from './lib/store.js';
+import { startOffline } from './lib/offline.js';
 
 // Paint the saved theme before React mounts so there is no flash of the
 // default palette on load.
@@ -23,3 +24,5 @@ if (container) {
     </StrictMode>
   );
 }
+
+startOffline();

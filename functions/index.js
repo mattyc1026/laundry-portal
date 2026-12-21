@@ -4,7 +4,8 @@
    deliverQueued    Sends each item the app drops in the push queue to the
                     devices of the person it is for, then deletes the item.
    towelReminders   Every evening, tells the groups that have towel duty
-                    tomorrow.
+                    tomorrow, then clears changes to dates long past so the
+                    app does not keep downloading them.
    requestsTick     Every 15 minutes, approves any time request whose start
                     has arrived unanswered, and reminds whoever still has to
                     answer the rest.
@@ -22,6 +23,7 @@ import { getMessaging } from 'firebase-admin/messaging';
 import { autoApproveRequests, defaultState, markReminded, normalize } from './shared/store.js';
 import { diffState, isEmptyDiff, stateFromSnapshot } from './shared/sync-diff.js';
 import { autoApproveMessages, requestReminders, towelReminders } from './shared/notify.js';
+import { staleDateKeys } from './shared/schedule.js';
 
 const ROOT = 'portal/v3';
 const TIME_ZONE = 'America/Los_Angeles';
@@ -82,8 +84,9 @@ function dateKeyIn(date) {
 export const towelRemindersEvening = onSchedule(
   { schedule: '0 18 * * *', timeZone: TIME_ZONE },
   async () => {
-    const snap = await getDatabase().ref(ROOT).get();
-    const state = normalize(stateFromSnapshot(snap.val() || {}, defaultState(), {}));
+    const db = getDatabase();
+    const raw = (await db.ref(ROOT).get()).val() || {};
+    const state = normalize(stateFromSnapshot(raw, defaultState(), {}));
 
     const now = new Date();
     const today = dateKeyIn(now);
@@ -91,6 +94,11 @@ export const towelRemindersEvening = onSchedule(
 
     const reminders = towelReminders(state, today, tomorrow);
     await Promise.all(reminders.map((r) => sendToUser(r.userId, r)));
+
+    const old = staleDateKeys(raw.overrides, today);
+    if (old.length > 0) {
+      await db.ref(`${ROOT}/overrides`).update(Object.fromEntries(old.map((key) => [key, null])));
+    }
   }
 );
 

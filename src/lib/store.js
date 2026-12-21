@@ -12,10 +12,9 @@
    ========================================================================== */
 
 import { daysBetween, isValidKey, todayKey } from './date.js';
-import { applyBooking, conflictsFor, DAY_END, DAY_START, formatSlot } from './time.js';
+import { applyBooking, conflictsFor, DAY_END, DAY_START, formatSlot, isAllDay } from './time.js';
 import { THEMES, DEFAULT_THEME } from './themes.js';
 import {
-  activeGroups,
   autoTowels,
   bookingsOf,
   findGroup,
@@ -24,6 +23,7 @@ import {
   isTowelMode,
   newBookingId,
   resolveDay,
+  slotDays,
   TOWEL_MODES,
 } from './schedule.js';
 
@@ -128,7 +128,8 @@ function sanitizeRequest(raw, groupIds, activeIds) {
     groupId: raw.groupId,
     requesterId: typeof raw.requesterId === 'string' ? raw.requesterId : '',
     start: Math.max(DAY_START, Math.round(start)),
-    end: Math.min(DAY_END, Math.round(end)),
+    // A request may run past midnight into the following day.
+    end: Math.min(DAY_END * 2, Math.round(end)),
     note: typeof raw.note === 'string' ? raw.note.slice(0, REQUEST_NOTE_MAX) : '',
     mode,
     swapKey: mode === 'swap' ? raw.swapKey : null,
@@ -391,8 +392,12 @@ export function userLabel(state, userId) {
 
 /* ---- Booking ------------------------------------------------------------- */
 
+export function isAdminId(actorId) {
+  return actorId === ADMIN_USER;
+}
+
 /**
- * Places a booking on a day, resolving any conflict.
+ * Places a booking, resolving any conflict.
  *
  * `mode` decides what happens to whoever is already there:
  *   'free'    nothing was in the way
@@ -401,41 +406,55 @@ export function userLabel(state, userId) {
  *   'swap'    same as replace, and the displaced group is given the
  *             incoming group's chosen day in exchange
  *
+ * An end past midnight carries on into the following day.
+ *
  * Only the admin can displace someone this way; everyone else sends a
  * request (see requestTime).
  */
-export function isAdminId(actorId) {
-  return actorId === ADMIN_USER;
+export function book(state, booking) {
+  return placeBooking(state, booking, isAdminId(booking.actorId));
 }
 
-export function book(state, { key, groupId, start, end, actorId, mode = 'free', swapWith = null }) {
-  // The admin has full control: past days, anyone's time, no permission step.
-  const admin = isAdminId(actorId);
+/**
+ * Does the work for book. `force` lets the booking displace whoever is
+ * there: true for the admin, and for a request that has been approved, no
+ * matter who sent it.
+ */
+function placeBooking(state, { key, groupId, start, end, actorId, mode = 'free', swapWith = null }, force) {
   if (!isValidKey(key)) return fail(state, 'That date is not valid.');
-  const day = resolveDay(state, key);
-  if (!day) return fail(state, 'That date is not valid.');
-  if (day.blocked) return fail(state, 'That day is blocked. Unblock it first.');
-  if (day.isPast && !admin) return fail(state, 'That day has already passed.');
   if (!findGroup(state, groupId)) return fail(state, 'That user no longer exists.');
   if (end - start <= 0) return fail(state, 'The end time has to be after the start time.');
 
-  const current = bookingsOf(state, key);
-  const incoming = { id: newBookingId(), groupId, start, end, note: '' };
-  const clashes = conflictsFor(current, incoming);
-
-  // Taking someone else's time goes through a request; only the admin can
-  // choose to take it outright.
-  if (!admin && clashes.some((c) => c.groupId !== groupId)) {
-    return fail(state, 'That time is taken. Send them a request instead.');
-  }
-  if (!admin && clashes.some((c) => c.groupId === groupId)) {
-    return fail(state, 'That group already has overlapping time on this day.');
-  }
-
-  const { bookings, displaced, didSplit } = applyBooking(current, incoming);
-  let next = setBookings(state, key, bookings);
-
   const label = groupLabel(state, groupId);
+  const displaced = [];
+  let didSplit = false;
+  let next = state;
+
+  for (const part of slotDays(key, { start, end })) {
+    const day = resolveDay(state, part.key);
+    if (!day) return fail(state, 'That date is not valid.');
+    if (day.blocked) {
+      return fail(state, part.key === key ? 'That day is blocked. Unblock it first.' : 'The next day is blocked.');
+    }
+    if (day.isPast && !force) return fail(state, 'That day has already passed.');
+
+    const current = bookingsOf(state, part.key);
+    const incoming = { id: newBookingId(), groupId, start: part.start, end: part.end, note: '' };
+    const clashes = conflictsFor(current, incoming);
+    if (!force && clashes.some((c) => c.groupId !== groupId)) {
+      return fail(state, 'That time is taken. Send them a request instead.');
+    }
+    if (!force && clashes.length > 0) {
+      return fail(state, 'You already have overlapping time then.');
+    }
+
+    const applied = applyBooking(current, incoming);
+    next = setBookings(next, part.key, applied.bookings);
+    displaced.push(...applied.displaced.filter((d) => d.booking.groupId !== groupId));
+    didSplit = didSplit || applied.didSplit;
+  }
+
+  const slotLabel = formatSlot({ start, end });
   const displacedLabels = [...new Set(displaced.map((d) => groupLabel(state, d.booking.groupId)))];
 
   if (mode === 'swap') {
@@ -446,34 +465,34 @@ export function book(state, { key, groupId, start, end, actorId, mode = 'free', 
     if (!otherGroupId) return fail(state, 'There is nobody to swap with on that day.');
 
     const swapDay = resolveDay(next, swapWith.key);
-    if (!swapDay || (swapDay.isPast && !admin) || swapDay.blocked) {
+    if (!swapDay || (swapDay.isPast && !force) || swapDay.blocked) {
       return fail(state, 'That day is not available to give away.');
     }
     const swapCurrent = bookingsOf(next, swapWith.key);
-    const mine = swapCurrent.find((b) => b.id === swapWith.bookingId || b.groupId === groupId);
-    if (!mine) return fail(state, `${label} does not have a booking on the day offered.`);
+    const mine = swapCurrent.filter((b) => b.groupId === groupId);
+    if (mine.length === 0) return fail(state, `${label} does not have a booking on the day offered.`);
 
-    const handover = { ...mine, id: newBookingId(), groupId: otherGroupId };
-    const applied = applyBooking(
-      swapCurrent.filter((b) => b.id !== mine.id),
-      handover
+    // Everything they hold on the offered day changes hands.
+    const handed = mine.reduce(
+      (list, b) => applyBooking(list, { ...b, id: newBookingId(), groupId: otherGroupId }).bookings,
+      swapCurrent.filter((b) => b.groupId !== groupId)
     );
-    next = setBookings(next, swapWith.key, applied.bookings);
+    next = setBookings(next, swapWith.key, handed);
     next = logged(
       next,
       actorId,
       'swap',
-      `${label} took ${formatSlot(incoming)} on ${key} from ${displacedLabels.join(', ')} and gave them ${swapWith.key}`
+      `${label} took ${slotLabel} on ${key} from ${displacedLabels.join(', ')} and gave them ${swapWith.key}`
     );
     return ok(next, `Swapped. ${displacedLabels.join(', ')} now has ${swapWith.key}.`);
   }
 
-  if (displaced.length > 0) {
+  if (displacedLabels.length > 0) {
     next = logged(
       next,
       actorId,
       'replace',
-      `${label} took ${formatSlot(incoming)} on ${key} from ${displacedLabels.join(', ')}${didSplit ? ' (their time was split around it)' : ''}`
+      `${label} took ${slotLabel} on ${key} from ${displacedLabels.join(', ')}${didSplit ? ' (their time was split around it)' : ''}`
     );
     return ok(
       next,
@@ -483,8 +502,8 @@ export function book(state, { key, groupId, start, end, actorId, mode = 'free', 
     );
   }
 
-  next = logged(next, actorId, 'book', `${label} booked ${formatSlot(incoming)} on ${key}`);
-  return ok(next, admin ? `${label} booked.` : 'Booked.');
+  next = logged(next, actorId, 'book', `${label} booked ${slotLabel} on ${key}`);
+  return ok(next, isAdminId(actorId) ? `${label} booked.` : 'Booked.');
 }
 
 export function removeBooking(state, key, bookingId, actorId) {
@@ -520,11 +539,24 @@ export function editBooking(state, key, bookingId, patch, actorId) {
   if (updated.end - updated.start <= 0) {
     return fail(state, 'The end time has to be after the start time.');
   }
+  // An end past midnight carries on into the following day.
+  const [first, rest] = slotDays(key, updated);
   const { bookings } = applyBooking(
     current.filter((b) => b.id !== bookingId),
-    updated
+    { ...updated, end: first.end }
   );
-  const next = setBookings(state, key, bookings);
+  let next = setBookings(state, key, bookings);
+  if (rest) {
+    if (resolveDay(state, rest.key)?.blocked) return fail(state, 'The next day is blocked.');
+    const carried = applyBooking(bookingsOf(state, rest.key), {
+      id: newBookingId(),
+      groupId: updated.groupId,
+      start: rest.start,
+      end: rest.end,
+      note: '',
+    });
+    next = setBookings(next, rest.key, carried.bookings);
+  }
   const changes = [];
   if (updated.groupId !== target.groupId) {
     changes.push(`moved from ${groupLabel(state, target.groupId)} to ${groupLabel(state, updated.groupId)}`);
@@ -540,13 +572,20 @@ export function editBooking(state, key, bookingId, patch, actorId) {
 
 /* ---- Requests ------------------------------------------------------------
    Time someone already has is asked for, not taken; only the admin can
-   choose to take it outright instead. Every group whose time it overlaps has to approve; any one of them
-   declining ends it. A request nobody answers is approved automatically
+   choose to take it outright instead. Every group whose time it overlaps
+   has to approve; any one of them declining ends it. A request nobody answers is approved automatically
    once its start time arrives.
    ---------------------------------------------------------------------- */
 
+/** Everything a slot runs into, on both days when it crosses midnight. */
+export function slotConflicts(state, key, slot) {
+  return slotDays(key, slot).flatMap((part) =>
+    conflictsFor(bookingsOf(state, part.key), { ...slot, start: part.start, end: part.end })
+  );
+}
+
 function clashGroups(state, key, groupId, start, end) {
-  const clashes = conflictsFor(bookingsOf(state, key), { start, end, groupId });
+  const clashes = slotConflicts(state, key, { start, end, groupId });
   return [...new Set(clashes.map((c) => c.groupId).filter((id) => id !== groupId))];
 }
 
@@ -597,9 +636,11 @@ export function requestTime(state, { key, groupId, start, end, note = '', mode =
   }
   if (end - start <= 0) return fail(state, 'The end time has to be after the start time.');
 
-  const current = bookingsOf(state, key);
-  if (conflictsFor(current, { start, end, groupId }).some((c) => c.groupId === groupId)) {
-    return fail(state, 'You already have overlapping time on this day.');
+  if (slotDays(key, { start, end }).some((part) => resolveDay(state, part.key)?.blocked)) {
+    return fail(state, 'The next day is blocked.');
+  }
+  if (slotConflicts(state, key, { start, end, groupId }).some((c) => c.groupId === groupId)) {
+    return fail(state, 'You already have overlapping time then.');
   }
 
   const targets = clashGroups(state, key, groupId, start, end);
@@ -607,7 +648,11 @@ export function requestTime(state, { key, groupId, start, end, note = '', mode =
     return book(state, { key, groupId, start, end, actorId });
   }
 
+  // Only whole days are swapped, one for one with a single owner.
   if (mode === 'swap') {
+    if (!isAllDay({ start, end }) || targets.length > 1) {
+      return fail(state, 'Only a whole day held by one user can be swapped.');
+    }
     if (!isValidKey(swapKey) || swapKey === key) {
       return fail(state, 'Pick one of your days to give in exchange.');
     }
@@ -749,15 +794,21 @@ function carryOut(state, request, actorId, action, approveAll = false) {
   }
 
   const mode = inTheWay.length === 0 ? 'free' : request.mode;
-  const placed = book(withoutRequest(state, request.id), {
-    key: request.key,
-    groupId: request.groupId,
-    start: request.start,
-    end: request.end,
-    actorId: request.requesterId || actorId,
-    mode,
-    swapWith: mode === 'swap' ? { key: request.swapKey } : null,
-  });
+  // Forced: the people in the way have agreed, so it goes through whoever
+  // sent it.
+  const placed = placeBooking(
+    withoutRequest(state, request.id),
+    {
+      key: request.key,
+      groupId: request.groupId,
+      start: request.start,
+      end: request.end,
+      actorId: request.requesterId || actorId,
+      mode,
+      swapWith: mode === 'swap' ? { key: request.swapKey } : null,
+    },
+    true
+  );
   if (!placed.result.ok) {
     if (!approveAll) return placed;
     const next = logged(

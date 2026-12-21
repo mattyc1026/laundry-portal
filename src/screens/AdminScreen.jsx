@@ -4,7 +4,7 @@ import Icon from '../ui/Icon.jsx';
 import Avatar from '../ui/Avatar.jsx';
 import PinField from '../ui/PinField.jsx';
 import { formatTimestamp } from '../lib/date.js';
-import { activeGroups, findGroup, groupForUser, TOWEL_MODES } from '../lib/schedule.js';
+import { activeGroups, groupForUser, TOWEL_MODES } from '../lib/schedule.js';
 import {
   ADMIN_USER,
   clearLog,
